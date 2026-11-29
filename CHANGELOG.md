@@ -15,6 +15,12 @@ What changed in each EdgeDeck release. Downloads are on the
   a CPU or GPU sensor missing on its own. At launch the log lists the chip and the sensors found, so a
   new Mac that EdgeDeck can't read yet can be supported from one log line.
 
+- **Clearer when macOS stops allowing the Edge fixes:** Keep Edge at 2560×720 and Turn Edge Off use
+  private macOS calls. At launch EdgeDeck now checks they are still there and writes the result to the
+  log. If a macOS update removes them, Settings and the menu say so and point to System Settings →
+  Displays → Show all resolutions, instead of a plain "Couldn't". A newer macOS than EdgeDeck was
+  tested on is named too.
+
 - **Turn the Edge off** so it gives off no light at night: a **Turn Edge Off** Control for the
   Launcher, and **Turn Edge Off** / **Turn Edge On** in the menu bar. Touch can't wake it; it stays
   off through sleep and replugging, and quitting EdgeDeck turns it on.

@@ -762,6 +762,11 @@ Rail beside a Guest app or the Edge player. Older names (`dockOnTap`,
 `dockRailWidth`, `dockApp`, `zones`, `location`) are still read. Without a match EdgeDeck waits for
 the Edge (see Show Preview above) rather than taking over another display.
 
+Keep Edge at 2560×720 and Turn Edge Off rely on private macOS calls (ADR 0002), checked on macOS 26
+and 27. If a macOS update changes them, Settings says so, and the log line `private display calls`
+(Console.app, search "EdgeDeck") shows which are missing. You can still set the mode by hand:
+System Settings → Displays → the Edge → Show all resolutions → 2560 × 720.
+
 ## Debugging
 
 `EDGEDECK_SNAPSHOT=/tmp/edge.png build/EdgeDeck.app/Contents/MacOS/EdgeDeck`

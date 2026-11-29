@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import EdgeDisplay
 import EdgeMarkets
 import ServiceManagement
 import SwiftUI
@@ -156,7 +157,9 @@ private struct DisplayPane: View {
             }
             if context.resolutionStuck {
                 Section {
-                    Text("Couldn't set the Edge to 2560×720.").foregroundStyle(.red)
+                    Text(PrivateDisplayAPI.modeFailure(PrivateDisplayModes.availability,
+                                                       majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion))
+                        .foregroundStyle(.red)
                     Button("Try Again") { context.tryResolutionAgain() }
                 }
             }
