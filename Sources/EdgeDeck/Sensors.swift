@@ -1,6 +1,10 @@
 import EdgeSensors
 import Foundation
 import IOKit
+import os
+
+/// Logger, not NSLog: NSLog's text is stored as <private>, which would hide what the SMC reported.
+private let sensorsLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "EdgeDeck", category: "sensors")
 
 /// Reads temperatures and fan speeds from the SMC, Apple's sensor chip, through its IOKit user client.
 /// The interface is private but needs no elevated privileges. Key names are per chip generation, so
@@ -31,12 +35,24 @@ final class SMC {
     private var gpuKeys: [UInt32] = []
     private var fanKeys: [(speed: UInt32, min: Double, max: Double)] = []
     let isOpen: Bool
+    /// What start-up found, for the log and for the Widgets' reasons.
+    private(set) var inventory: SensorInventory
 
     init() {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSMC"))
         defer { if service != 0 { IOObjectRelease(service) } }
         isOpen = service != 0 && IOServiceOpen(service, mach_task_self_, 0, &connection) == KERN_SUCCESS
+        inventory = SensorInventory(chip: Self.sysctl("machdep.cpu.brand_string") ?? "unknown chip",
+                                    model: Self.sysctl("hw.model") ?? "unknown model", opened: isOpen)
         if isOpen { discover() }
+    }
+
+    private static func sysctl(_ name: String) -> String? {
+        var size = 0
+        guard sysctlbyname(name, nil, &size, nil, 0) == 0, size > 1 else { return nil }
+        var buffer = [CChar](repeating: 0, count: size)
+        guard sysctlbyname(name, &buffer, &size, nil, 0) == 0 else { return nil }
+        return String(cString: buffer)
     }
 
     deinit { if isOpen { IOServiceClose(connection) } }
@@ -56,16 +72,24 @@ final class SMC {
     // MARK: Start-up
 
     private func discover() {
-        // Performance and efficiency cores report as Tp*/Te*, GPU clusters as Tg* (Apple silicon).
         let total = readBytes(Self.fourCC("#KEY"), size: 4).map { $0.reduce(0) { $0 << 8 | UInt32($1) } } ?? 0
+        inventory.totalKeys = Int(total)
         for index in 0..<total {
             // Names first: asking for the type of every one of the thousands of keys takes half a second.
             guard let key = key(at: index) else { continue }
-            let prefix = Self.name(of: key).prefix(2)
-            guard prefix == "Tp" || prefix == "Te" || prefix == "Tg",
-                  let info = info(of: key), info.type == Self.float, info.size == 4 else { continue }
-            if prefix == "Tg" { gpuKeys.append(key) } else { cpuKeys.append(key) }
+            let name = Self.name(of: key)
+            guard let kind = SensorKeys.kind(ofKeyNamed: name) else {
+                if SensorKeys.isOtherTemperature(name) { inventory.otherTemperatures[String(name.prefix(2)), default: 0] += 1 }
+                continue
+            }
+            guard let info = info(of: key), info.type == Self.float, info.size == 4 else {
+                inventory.unusableKeys += 1
+                continue
+            }
+            if kind == .gpu { gpuKeys.append(key) } else { cpuKeys.append(key) }
         }
+        inventory.cpuKeys = cpuKeys.count
+        inventory.gpuKeys = gpuKeys.count
         let count = readBytes(Self.fourCC("FNum"), size: 1)?.first.map(Int.init) ?? 0
         for fan in 0..<count {
             guard let speed = Self.fanKey(fan, "Ac"), readFloat(speed) != nil else { continue }
@@ -73,6 +97,7 @@ final class SMC {
             let high = Self.fanKey(fan, "Mx").flatMap(readFloat) ?? 0
             fanKeys.append((speed, low, high))
         }
+        inventory.fans = fanKeys.count
     }
 
     // MARK: Reading
@@ -141,6 +166,10 @@ final class SensorSampler: ObservableObject {
     @Published var fans: [FanReading]?
     /// Speed of the fastest fan, for the Sparkline.
     @Published var fanHistory: [Double] = []
+    /// What the SMC reported at start-up; nil until it has been opened.
+    @Published private(set) var inventory: SensorInventory?
+    /// True once a temperature reading (even an empty one) has come in.
+    @Published private(set) var temperaturesRead = false
 
     /// Asked every second which sensors a Widget on the current page shows; the rest aren't read.
     var needs: () -> (temperature: Bool, fans: Bool) = { (true, true) }
@@ -171,8 +200,13 @@ final class SensorSampler: ObservableObject {
             self.smc = smc
             let temperatures = temperaturesDue ? (smc.hasTemperatures ? smc.temperatures() : (cpu: nil, gpu: nil)) : nil
             let fans = fansDue && smc.isOpen ? smc.fans() : nil
+            let inventory = smc.inventory
             DispatchQueue.main.async {
                 self.busy = false
+                if self.inventory == nil {
+                    self.inventory = inventory
+                    sensorsLog.notice("\(inventory.summary, privacy: .public)")
+                }
                 self.publish(temperatures: temperatures, fans: fans)
             }
         }
@@ -180,6 +214,7 @@ final class SensorSampler: ObservableObject {
 
     private func publish(temperatures: (cpu: Double?, gpu: Double?)?, fans newFans: [FanReading]?) {
         if let temperatures {
+            temperaturesRead = true
             cpu = temperatures.cpu
             gpu = temperatures.gpu
             if let value = temperatures.cpu { push(&cpuHistory, value) }
