@@ -82,3 +82,88 @@ final class AlertStorageTests: XCTestCase {
         XCTAssertTrue(alert.triggered)
     }
 }
+
+final class QuoteProviderTests: XCTestCase {
+    private func fixture(_ name: String) throws -> Data {
+        try Data(contentsOf: Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")!)
+    }
+
+    private func provider(status: Int = 200, body: Data, headers: [String: String]? = nil) -> YahooProvider {
+        YahooProvider { url in
+            (body, HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: headers)!)
+        }
+    }
+
+    // These read real responses saved from Yahoo. When one fails after Yahoo changes its format,
+    // re-save the fixture (see Fixtures/README.md) and fix the parser: that is the early warning.
+    func testRealEquityChartStillParses() async throws {
+        let quote = try await provider(body: fixture("chart-equity")).quote(for: "AAPL")
+        XCTAssertGreaterThan(quote.price, 0)
+        XCTAssertNotNil(quote.previousClose)
+        XCTAssertNotNil(quote.name)
+        XCTAssertEqual(quote.currency, "USD")
+    }
+
+    func testRealCurrencyChartStillParses() async throws {
+        let quote = try await provider(body: fixture("chart-currency")).quote(for: "BRLEUR=X")
+        XCTAssertGreaterThan(quote.price, 0)
+        XCTAssertEqual(quote.currency, "EUR")
+        XCTAssertNotNil(quote.changePercent)
+    }
+
+    func testRealSearchStillParses() async throws {
+        let hits = try await provider(body: fixture("search")).search("petrobras")
+        XCTAssertFalse(hits.isEmpty)
+        XCTAssertTrue(hits.allSatisfy { !$0.symbol.isEmpty && !$0.name.isEmpty })
+    }
+
+    func testUnknownSymbolIsNotFound() async throws {
+        let body = try fixture("chart-unknown")
+        await assertFails(try await provider(status: 404, body: body).quote(for: "NOSUCH"), with: .notFound)
+    }
+
+    func testRateLimitCarriesRetryAfter() async {
+        let p = provider(status: 429, body: Data(), headers: ["Retry-After": "120"])
+        await assertFails(try await p.quote(for: "AAPL"), with: .rateLimited(retryAfter: 120))
+    }
+
+    func testCrumbOrKeyRequirementIsReportedAsRejected() async {
+        await assertFails(try await provider(status: 401, body: Data("{}".utf8)).quote(for: "AAPL"), with: .rejected(status: 401))
+        await assertFails(try await provider(status: 403, body: Data("{}".utf8)).search("x"), with: .rejected(status: 403))
+    }
+
+    func testChangedFormatIsUnreadableNotWrong() async {
+        await assertFails(try await provider(body: Data(#"{"finance":{"result":[]}}"#.utf8)).quote(for: "AAPL"), with: .unreadable)
+        await assertFails(try await provider(body: Data("<html>consent</html>".utf8)).search("x"), with: .unreadable)
+    }
+
+    func testServerErrorsAndNoNetwork() async {
+        await assertFails(try await provider(status: 503, body: Data()).quote(for: "AAPL"), with: .server(status: 503))
+        let offline = YahooProvider { _ in throw URLError(.notConnectedToInternet) }
+        await assertFails(try await offline.quote(for: "AAPL"), with: .offline)
+    }
+
+    func testRetryDelayBacksOffAndRespectsRateLimits() {
+        let interval: TimeInterval = 300
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .offline, interval: interval), 60)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 2, failure: .offline, interval: interval), 120)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 3, failure: .server(status: 500), interval: interval), 240)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 9, failure: .offline, interval: interval), 300)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .offline, interval: 30), 30)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .rateLimited(retryAfter: nil), interval: interval), 300)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .rateLimited(retryAfter: 900), interval: interval), 900)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .rateLimited(retryAfter: 99999), interval: interval), 3600)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 1, failure: .unreadable, interval: interval), 300)
+        XCTAssertEqual(Cadence.retryDelay(afterFailures: 5, failure: .rejected(status: 401), interval: interval), 300)
+    }
+
+    private func assertFails<T>(_ call: @autoclosure () async throws -> T, with expected: FeedFailure,
+                                file: StaticString = #filePath, line: UInt = #line) async {
+        do {
+            _ = try await call()
+            XCTFail("expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? FeedFailure, expected, file: file, line: line)
+        }
+    }
+}

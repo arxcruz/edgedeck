@@ -30,9 +30,10 @@ struct StocksWidget: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.ticker).font(.system(size: 17, weight: .bold, design: .rounded))
-                Text(item.name)
+                // A failed refresh says why, where the name would be, so a break is not a quiet stale mark.
+                Text(markets.failures[item.ticker]?.label ?? item.name)
                     .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(markets.failures[item.ticker] == nil ? Theme.secondaryText : Color(hex: "#FF9F0A"))
             }
             .lineLimit(1)
             Spacer(minLength: 6)
@@ -49,7 +50,7 @@ struct StocksWidget: View {
                         .foregroundStyle(MarketFormat.color(quote.changePercent))
                 }
             } else {
-                Text(markets.failed.contains(item.ticker) ? "Unavailable" : "…")
+                Text(markets.failures[item.ticker] == nil ? "…" : "Unavailable")
                     .font(.system(size: 13, weight: .semibold, design: .rounded))
                     .foregroundStyle(Theme.secondaryText)
             }
@@ -72,9 +73,9 @@ struct CurrencyWidget: View {
         Tile(title: widget.title ?? "Currency", symbol: WidgetKind.currency.symbol, accent: accent,
              refresh: TileRefresh(updated: markets.updated(widget), spinning: markets.isRefreshing(widget)) { markets.refresh(widget) }) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("\(pair.from) → \(pair.to)")
+                Text("\(pair.from) → \(pair.to)" + (markets.failures[pair.ticker].map { " · \($0.label)" } ?? ""))
                     .font(.system(size: 17, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Theme.secondaryText)
+                    .foregroundStyle(markets.failures[pair.ticker] == nil ? Theme.secondaryText : Color(hex: "#FF9F0A"))
                 if let quote {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         BigValue(text: MarketFormat.price(quote.price, digits: 4), unit: pair.to)
@@ -84,7 +85,7 @@ struct CurrencyWidget: View {
                     }
                     .opacity(stale ? 0.5 : 1)
                 } else {
-                    Text(markets.failed.contains(pair.ticker) ? "Unavailable" : "…").foregroundStyle(Theme.secondaryText)
+                    Text(markets.failures[pair.ticker] == nil ? "…" : "Unavailable").foregroundStyle(Theme.secondaryText)
                 }
                 if let alert = pair.alert {
                     Label(MarketFormat.alertText(alert), systemImage: alert.triggered ? "bell.badge.fill" : "bell.fill")

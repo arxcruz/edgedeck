@@ -1,13 +1,19 @@
 import AppKit
 import EdgeMarkets
+import os
 import SwiftUI
 
 /// The one feed behind every Stocks and Currency Widget (ADR 0004): it asks Yahoo only for the
 /// Symbols and Currency pairs the Widgets hold, and checks every Alert as each Quote comes in.
+/// Logger, not NSLog: NSLog's text is stored as <private>, which would hide why a quote failed.
+private let marketsLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "EdgeDeck", category: "markets")
+
 final class MarketsModel: ObservableObject {
     @Published private(set) var quotes: [String: Quote] = [:]
-    /// Tickers whose last fetch failed: their Quote (if any) is stale.
-    @Published private(set) var failed: Set<String> = []
+    /// Why each ticker's last fetch failed: its Quote (if any) is stale.
+    @Published private(set) var failures: [String: FeedFailure] = [:]
+    /// Failures in a row per ticker, for backing off.
+    private var failureCount: [String: Int] = [:]
     /// Tickers being fetched now.
     @Published private(set) var refreshing: Set<String> = []
     /// Triggered Alerts whose Toast was closed with ✕: silent, but the Widget pulses until Tapped.
@@ -28,6 +34,7 @@ final class MarketsModel: ObservableObject {
     private var lastAttempt: [String: Date] = [:]
     private var lastManual: [UUID: Date] = [:]
     private var timer: Timer?
+    private lazy var provider: QuoteProvider = YahooProvider { [session] url in try await session.data(from: url) }
     private let session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
@@ -76,7 +83,7 @@ final class MarketsModel: ObservableObject {
 
     func isStale(_ ticker: String) -> Bool {
         guard let quote = quotes[ticker] else { return false }
-        return failed.contains(ticker) || Cadence.isStale(quote, interval: interval)
+        return failures[ticker] != nil || Cadence.isStale(quote, interval: interval)
     }
 
     /// When the Widget's Quotes were last fetched: the oldest of them.
@@ -100,7 +107,9 @@ final class MarketsModel: ObservableObject {
         let interval = self.interval
         fetch(tickers.filter { ticker in
             guard !refreshing.contains(ticker) else { return false }
-            let wait = failed.contains(ticker) ? min(60, interval) : interval
+            let wait = failures[ticker].map {
+                Cadence.retryDelay(afterFailures: failureCount[ticker] ?? 1, failure: $0, interval: interval)
+            } ?? interval
             return now.timeIntervalSince(lastAttempt[ticker] ?? .distantPast) >= wait - 1
         })
     }
@@ -119,20 +128,24 @@ final class MarketsModel: ObservableObject {
 
     private func fetch<S: Sequence>(_ tickers: S) where S.Element == String {
         for ticker in tickers {
-            guard let url = YahooFeed.chartURL(ticker) else { continue }
             refreshing.insert(ticker)
             lastAttempt[ticker] = Date()
             Task {
-                let result = try? await YahooFeed.parseChart(session.data(from: url).0)
+                let outcome: Result<Quote, FeedFailure>
+                do { outcome = .success(try await provider.quote(for: ticker)) } catch { outcome = .failure(.from(error: error)) }
                 await MainActor.run {
                     refreshing.remove(ticker)
-                    if let result {
-                        quotes[ticker] = result
-                        failed.remove(ticker)
-                        checkAlerts(ticker, price: result.price)
-                    } else {
-                        NSLog("EdgeDeck: quote for \(ticker) failed")
-                        failed.insert(ticker)
+                    switch outcome {
+                    case .success(let quote):
+                        quotes[ticker] = quote
+                        failures[ticker] = nil
+                        failureCount[ticker] = nil
+                        checkAlerts(ticker, price: quote.price)
+                    case .failure(let failure):
+                        // Log only when the reason changes, not on every retry.
+                        if failures[ticker] != failure { marketsLog.notice("quote for \(ticker, privacy: .public) failed: \(failure.detail, privacy: .public)") }
+                        failures[ticker] = failure
+                        failureCount[ticker, default: 0] += 1
                     }
                 }
             }
@@ -140,8 +153,10 @@ final class MarketsModel: ObservableObject {
     }
 
     func search(_ text: String) async -> [SearchHit] {
-        guard let url = YahooFeed.searchURL(text), let data = try? await session.data(from: url).0 else { return [] }
-        return (try? YahooFeed.parseSearch(data)) ?? []
+        do { return try await provider.search(text) } catch {
+            marketsLog.notice("Symbol search failed: \(FeedFailure.from(error: error).detail, privacy: .public)")
+            return []
+        }
     }
 
     // MARK: Alerts

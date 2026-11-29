@@ -21,6 +21,11 @@ What changed in each EdgeDeck release. Downloads are on the
   Displays → Show all resolutions, instead of a plain "Couldn't". A newer macOS than EdgeDeck was
   tested on is named too.
 
+- **Stocks** and **Currency** now say why a price didn't update: *Offline*, *Rate limited*, *Blocked by
+  Yahoo* or *Yahoo changed* show on the Widget instead of only dimming the last price. After a failure
+  the Widget retries soon and then ever slower (a rate limit waits as long as Yahoo asks), instead of
+  every minute.
+
 - **Turn the Edge off** so it gives off no light at night: a **Turn Edge Off** Control for the
   Launcher, and **Turn Edge Off** / **Turn Edge On** in the menu bar. Touch can't wake it; it stays
   off through sleep and replugging, and quitting EdgeDeck turns it on.
