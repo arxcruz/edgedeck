@@ -5,6 +5,11 @@ What changed in each EdgeDeck release. Downloads are on the
 
 ## Unreleased
 
+- **Notifications** says why it is empty when it can't read macOS: **Allow Accessibility to see
+  notifications**, **Notification Center isn't running**, or **Can't read macOS banners (macOS may have
+  changed)**, instead of "No notifications". Before, a macOS update that changed how banners are laid
+  out would have looked like a quiet day.
+
 - **Turn the Edge off** so it gives off no light at night: a **Turn Edge Off** Control for the
   Launcher, and **Turn Edge Off** / **Turn Edge On** in the menu bar. Touch can't wake it; it stays
   off through sleep and replugging, and quitting EdgeDeck turns it on.

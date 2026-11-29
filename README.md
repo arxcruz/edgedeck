@@ -741,6 +741,12 @@ disappeared when you tap it, EdgeDeck activates the app instead; setting Slack's
 alert style to **Persistent** keeps banners around so taps always open the
 exact conversation.
 
+Reading banners relies on how macOS lays out Notification Center (ADR 0006), which can change in an
+update. If EdgeDeck can't read it, the Notifications widget says why instead of "No notifications":
+**Allow Accessibility to see notifications**, **Notification Center isn't running** or **Can't read
+macOS banners (macOS may have changed)**; the log (Console.app, search "EdgeDeck: notifications") has
+the same line.
+
 ## Display
 
 ```json
@@ -760,6 +766,8 @@ writes a PNG of the dashboard every 3 seconds.
 `EDGEDECK_SNAPSHOT_PREVIEW=1` to open the preview and save it as `<path>-preview.png`.
 `EDGEDECK_CONFIG_DIR=<dir>` reads `config.json` and `timers.json` from another folder, so a
 test run leaves your own untouched.
+`EDGEDECK_AX_DUMP=/tmp/tree.json` saves Notification Center's Accessibility tree while a banner is on
+screen (it contains the banner's text), to capture a test fixture.
 
 ## Plans for the future
 

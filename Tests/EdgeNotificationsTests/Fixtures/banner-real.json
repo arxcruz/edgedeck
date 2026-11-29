@@ -1,0 +1,75 @@
+[
+  {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "children": [
+                  {
+                    "children": [
+                      {
+                        "children": [],
+                        "identifier": "title",
+                        "role": "AXStaticText",
+                        "value": "EdgeDeck test"
+                      },
+                      {
+                        "children": [],
+                        "identifier": "subtitle",
+                        "role": "AXStaticText",
+                        "value": "Fixture subtitle"
+                      },
+                      {
+                        "children": [],
+                        "identifier": "body",
+                        "role": "AXStaticText",
+                        "value": "Fixture body"
+                      }
+                    ],
+                    "description": "Script Editor, EdgeDeck test, Fixture subtitle, Fixture body",
+                    "identifier": "493ACC7C-D90E-4E31-84A3-595ABFF76CF3",
+                    "role": "AXGroup",
+                    "subrole": "AXNotificationCenterBanner"
+                  }
+                ],
+                "role": "AXScrollArea"
+              },
+              {
+                "children": [],
+                "identifier": "widgets-overlay-view",
+                "role": "AXGroup"
+              }
+            ],
+            "role": "AXGroup"
+          }
+        ],
+        "role": "AXGroup",
+        "subrole": "AXHostingView"
+      }
+    ],
+    "role": "AXWindow",
+    "subrole": "AXSystemDialog"
+  },
+  {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "identifier": "_aboutThisMacRequested:",
+                "role": "AXMenuItem"
+              }
+            ],
+            "role": "AXMenu"
+          }
+        ],
+        "role": "AXMenuBarItem"
+      }
+    ],
+    "identifier": "_NS:430",
+    "role": "AXMenuBar"
+  }
+]
