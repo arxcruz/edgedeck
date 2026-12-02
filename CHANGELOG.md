@@ -10,6 +10,11 @@ What changed in each EdgeDeck release. Downloads are on the
   changed)**, instead of "No notifications". Before, a macOS update that changed how banners are laid
   out would have looked like a quiet day.
 
+- **Temperature** and **Fans** say why they have no reading (*This Mac doesn't report it*, *No believable
+  reading*, *Can't read this Mac's sensors*) instead of only "Unavailable", and show **Not reported** for
+  a CPU or GPU sensor missing on its own. At launch the log lists the chip and the sensors found, so a
+  new Mac that EdgeDeck can't read yet can be supported from one log line.
+
 - **Turn the Edge off** so it gives off no light at night: a **Turn Edge Off** Control for the
   Launcher, and **Turn Edge Off** / **Turn Edge On** in the menu bar. Touch can't wake it; it stays
   off through sleep and replugging, and quitting EdgeDeck turns it on.

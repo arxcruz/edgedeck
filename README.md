@@ -493,7 +493,11 @@ MacBook Air.
 
 Both read the Mac's sensor chip (SMC) directly, with no extra access to grant, and only while one of
 them is on the current page. They are tested on Apple silicon; on a Mac whose sensors EdgeDeck can't
-find, the widget says **Unavailable** rather than guessing.
+find, the widget says why instead of guessing: **This Mac doesn't report it** (no CPU or GPU sensor
+names it knows), **No believable reading** (sensors found, but every value was out of range) or
+**Can't read this Mac's sensors**. A sensor missing on its own shows **Not reported**. At launch the
+log (Console.app, search "EdgeDeck: sensors") lists the chip, how many sensors were found and the
+other temperature keys the Mac has, which is what's needed to add support for a new chip.
 
 ## Stocks & Currency
 

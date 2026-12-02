@@ -41,7 +41,8 @@ struct TemperatureWidget: View {
     private func face(_ unit: TemperatureUnit) -> some View {
         Tile(title: widget.title ?? "Temperature", symbol: WidgetKind.temperature.symbol, accent: Theme.accent(for: .temperature)) {
             if sensors.cpu == nil && sensors.gpu == nil {
-                Text("Unavailable").foregroundStyle(Theme.secondaryText)
+                let problem = SensorProblem.temperature(sensors.inventory, cpu: sensors.cpu, gpu: sensors.gpu, sampled: sensors.temperaturesRead)
+                Text(problem?.message ?? "…").foregroundStyle(Theme.secondaryText)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     reading("CPU", celsius: sensors.cpu, history: sensors.cpuHistory, unit: unit)
@@ -53,7 +54,15 @@ struct TemperatureWidget: View {
 
     @ViewBuilder
     private func reading(_ label: String, celsius: Double?, history: [Double], unit: TemperatureUnit) -> some View {
-        if let celsius {
+        if celsius == nil {
+            // The other sensor reads; say this one doesn't rather than leaving a gap.
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(label)
+                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .foregroundStyle(Theme.secondaryText)
+                Text("Not reported").foregroundStyle(Theme.secondaryText)
+            }
+        } else if let celsius {
             let color = HeatLevel(celsius: celsius).color
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -111,7 +120,7 @@ struct FansWidget: View {
                     }
                 }
             } else {
-                Text("Unavailable").foregroundStyle(Theme.secondaryText)
+                Text(SensorProblem.fans(sensors.inventory)?.message ?? "…").foregroundStyle(Theme.secondaryText)
             }
         }
     }
