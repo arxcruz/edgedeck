@@ -20,11 +20,8 @@ enum PrivateDisplayModes {
     private typealias EnableFn = @convention(c) (CGDisplayConfigRef?, UInt32, Bool) -> CGError
     private typealias ConfigureFn = @convention(c) (CGDisplayConfigRef?, UInt32, Int32) -> CGError
 
-    // CGSDisplayMode: modeNumber, flags, width, height, depth (UInt32 each), 170 unknown bytes,
-    // refresh (UInt16), 16 unknown bytes, density (Float).
-    private static let size = 212
-    private static let refreshOffset = 190
-    private static let densityOffset = 208
+    /// Which of the private calls this macOS still has, looked up once.
+    static let availability = PrivateDisplayAPI.availability { symbol($0, as: UnsafeRawPointer.self) != nil }
 
     private static func symbol<T>(_ name: String, as type: T.Type) -> T? {
         dlsym(dlopen(nil, RTLD_NOW), name).map { unsafeBitCast($0, to: type) }
@@ -36,18 +33,11 @@ enum PrivateDisplayModes {
         var n: Int32 = 0
         guard count(display, &n) == 0, n > 0 else { return [] }
         return (0..<n).compactMap { index in
-            var buffer = [UInt8](repeating: 0, count: size)
-            let status = buffer.withUnsafeMutableBytes { describe(display, index, $0.baseAddress!, Int32(size)) }
+            var buffer = [UInt8](repeating: 0, count: CGSModeRecord.size)
+            let status = buffer.withUnsafeMutableBytes { describe(display, index, $0.baseAddress!, Int32(CGSModeRecord.size)) }
             guard status == 0 else { return nil }
             return buffer.withUnsafeBytes { raw in
-                let width = Int(raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
-                let height = Int(raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self))
-                let density = Double(raw.loadUnaligned(fromByteOffset: densityOffset, as: Float.self))
-                let info = DisplayModeInfo(
-                    width: width, height: height,
-                    pixelWidth: Int((Double(width) * density).rounded()), pixelHeight: Int((Double(height) * density).rounded()),
-                    refresh: Double(raw.loadUnaligned(fromByteOffset: refreshOffset, as: UInt16.self)), usable: true)
-                return Mode(number: Int32(raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self)), info: info)
+                CGSModeRecord.decode(raw).map { Mode(number: $0.number, info: $0.info) }
             }
         }
     }

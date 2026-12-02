@@ -1,5 +1,7 @@
 import AppKit
 import Combine
+import EdgeDisplay
+import os
 import ServiceManagement
 import SwiftUI
 
@@ -76,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private static let panelLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Logger, not NSLog: NSLog's text is stored as <private>, which would hide the very thing this is for.
+        Logger(subsystem: Bundle.main.bundleIdentifier ?? "EdgeDeck", category: "display")
+            .notice("\(PrivateDisplayAPI.summary(PrivateDisplayModes.availability, majorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion), privacy: .public)")
         panel = EdgePanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         // Just above the desktop: always visible on the Edge, but any window you
         // move there (e.g. Slack as the Guest app) sits on top of it.
@@ -580,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         model.guest.sendBack()
         if model.player.isOpen { model.sendBackVideo() }
         guard PrivateDisplayModes.setEnabled(false, display: display) else {
-            return edgeOffFailed("Couldn't turn the Edge off")
+            return edgeOffFailed(PrivateDisplayAPI.offFailure(PrivateDisplayModes.availability))
         }
         edgeOffProblemItem.isHidden = true
         UserDefaults.standard.set(Int(display), forKey: "edgeOff.display")
