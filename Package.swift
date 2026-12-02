@@ -7,7 +7,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "EdgeDeck",
-            dependencies: ["EdgeTouch", "EdgeDisplay", "EdgeSensors", "EdgeMarkets", "EdgeAgents", "EdgeLink"],
+            dependencies: ["EdgeTouch", "EdgeDisplay", "EdgeSensors", "EdgeMarkets", "EdgeAgents", "EdgeLink", "EdgeNotifications"],
             path: "Sources/EdgeDeck",
             linkerSettings: [.linkedFramework("IOKit"), .linkedFramework("ApplicationServices"), .linkedLibrary("sqlite3")]
         ),
@@ -29,6 +29,11 @@ let package = Package(
         // Why a connection to another Mac failed, in words for the Edge (pure, unit-tested).
         .target(name: "EdgeLink", path: "Sources/EdgeLink"),
         .testTarget(name: "EdgeLinkTests", dependencies: ["EdgeLink"], path: "Tests/EdgeLinkTests"),
+        // How a notification banner sits in Notification Center's Accessibility tree, and whether
+        // reading it still works (pure, unit-tested against saved trees).
+        .target(name: "EdgeNotifications", path: "Sources/EdgeNotifications"),
+        .testTarget(name: "EdgeNotificationsTests", dependencies: ["EdgeNotifications"], path: "Tests/EdgeNotificationsTests",
+                    resources: [.copy("Fixtures")]),
         // Hardware exploration: dumps the touch controller's HID descriptors and raw reports.
         .executableTarget(name: "touch-probe", path: "Sources/touch-probe"),
     ]

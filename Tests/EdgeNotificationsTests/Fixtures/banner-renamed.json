@@ -1,0 +1,85 @@
+[
+  {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "description": "Widget text that must not be read as a banner",
+                "role": "AXStaticText"
+              }
+            ],
+            "description": "Example widget",
+            "identifier": "widget-local:com.example.app:com.example.widget",
+            "role": "AXGroup"
+          }
+        ],
+        "role": "AXGroup",
+        "subrole": "AXHostingView"
+      }
+    ],
+    "role": "AXWindow",
+    "subrole": "AXUnknown"
+  },
+  {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "identifier": "headline",
+                "role": "AXStaticText",
+                "value": "Alice"
+              },
+              {
+                "identifier": "byline",
+                "role": "AXStaticText",
+                "value": "#general"
+              },
+              {
+                "identifier": "text",
+                "role": "AXStaticText",
+                "value": "Lunch at noon?"
+              },
+              {
+                "description": "Close",
+                "identifier": "xmark",
+                "role": "AXButton"
+              }
+            ],
+            "description": "Slack, Alice, #general, Lunch at noon?",
+            "identifier": "A1B2C3D4-0000-4000-8000-000000000001",
+            "role": "AXGroup",
+            "subrole": "AXNotificationCenterBanner"
+          }
+        ],
+        "role": "AXGroup",
+        "subrole": "AXHostingView"
+      }
+    ],
+    "role": "AXWindow",
+    "subrole": "AXSystemDialog"
+  },
+  {
+    "children": [
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "identifier": "_aboutThisMacRequested:",
+                "role": "AXMenuItem"
+              }
+            ],
+            "role": "AXMenu"
+          }
+        ],
+        "role": "AXMenuBarItem"
+      }
+    ],
+    "identifier": "_NS:430",
+    "role": "AXMenuBar"
+  }
+]

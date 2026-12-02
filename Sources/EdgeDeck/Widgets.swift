@@ -226,8 +226,11 @@ struct NotificationsWidget: View {
         Tile(title: "Notifications", symbol: WidgetKind.notifications.symbol, accent: Theme.accent(for: .notifications)) {
             if items.isEmpty {
                 VStack(spacing: 8) {
-                    Image(systemName: "bell.slash").font(.system(size: 34))
-                    Text("No notifications").font(.system(size: 16, weight: .medium, design: .rounded))
+                    Image(systemName: model.notifications.health.message == nil ? "bell.slash" : "exclamationmark.triangle")
+                        .font(.system(size: 34))
+                    Text(model.notifications.health.message ?? "No notifications")
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .multilineTextAlignment(.center)
                 }
                 .foregroundStyle(Theme.secondaryText)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

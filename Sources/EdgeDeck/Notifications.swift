@@ -1,5 +1,7 @@
 import AppKit
 import ApplicationServices
+import EdgeNotifications
+import os
 
 struct EdgeNotification: Identifiable, Equatable {
     let id: String
@@ -12,13 +14,28 @@ struct EdgeNotification: Identifiable, Equatable {
     var contentKey: String { [app, title, subtitle, body].joined(separator: "\u{1F}") }
 }
 
+/// Logger, not NSLog: NSLog's text is stored as <private>, which would hide why mirroring stopped.
+private let notificationsLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "EdgeDeck", category: "notifications")
+
+/// A live Accessibility element as `BannerTree` reads it; each property is one call into Notification Center.
+struct LiveNode: AXNodeLike {
+    let element: AXUIElement
+    var role: String? { AX.value(element, kAXRoleAttribute) }
+    var subrole: String? { AX.value(element, kAXSubroleAttribute) }
+    var identifier: String? { AX.value(element, kAXIdentifierAttribute) }
+    var description: String? { AX.value(element, kAXDescriptionAttribute) }
+    var value: String? { AX.value(element, kAXValueAttribute) }
+    var children: [LiveNode] { AX.children(element).map(LiveNode.init) }
+}
+
 /// Mirrors the banners macOS shows by reading Notification Center through the
-/// Accessibility API. Each banner is an AXGroup with subrole
-/// AXNotificationCenterBanner whose description is "App, title, subtitle, body"
-/// and whose children are static texts identified as title/subtitle/body.
+/// Accessibility API (ADR 0006). How a banner sits in the tree is `BannerTree`'s business.
 final class NotificationWatcher: ObservableObject {
     @Published private(set) var items: [EdgeNotification] = []
     @Published private(set) var toast: EdgeNotification?
+    /// Whether reading Notification Center works; the Widget says so when it doesn't.
+    @Published private(set) var health = NotificationHealth.unknown
+    private var healthTracker = HealthTracker()
 
     var settings = NotificationSettings()
     /// Notifications that get no Toast of their own (still listed), e.g. a terminal's
@@ -80,15 +97,19 @@ final class NotificationWatcher: ObservableObject {
 
     private func poll() {
         defer { schedule() }
-        guard AXIsProcessTrusted(),
-              let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
-        else { return }
+        let trusted = AXIsProcessTrusted()
+        let center = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.notificationcenterui").first
+        guard trusted, let center else {
+            recordHealth(trusted: trusted, running: center != nil, banners: 0, unrecognised: 0)
+            return
+        }
 
         let app = AXUIElementCreateApplication(center.processIdentifier)
-        var banners: [(String, AXUIElement)] = []
-        for window in AX.children(app) where (AX.value(window, kAXRoleAttribute) as String?) == kAXWindowRole {
-            collectBanners(in: window, depth: 0, into: &banners)
-        }
+        let windows = AX.children(app).map(LiveNode.init)
+        let scan = BannerTree.scan(windows: windows)
+        let banners = scan.banners.map { ($0.id, $0.node.element) }
+        recordHealth(trusted: true, running: true, banners: banners.count, unrecognised: scan.unrecognised)
+        dumpIfAsked(windows, found: banners.count + scan.unrecognised)
 
         var live: [String: AXUIElement] = [:]
         var fresh: [EdgeNotification] = []
@@ -115,48 +136,25 @@ final class NotificationWatcher: ObservableObject {
         pruneMemory()
     }
 
-    private func collectBanners(in element: AXUIElement, depth: Int, into result: inout [(String, AXUIElement)]) {
-        guard depth < 10 else { return }
-        for child in AX.children(element) {
-            let role: String? = AX.value(child, kAXRoleAttribute)
-            let identifier: String? = AX.value(child, kAXIdentifierAttribute)
-            if role == kAXMenuBarRole || identifier?.hasPrefix("widget") == true { continue }
-            let subrole: String? = AX.value(child, kAXSubroleAttribute)
-            let isBanner = subrole?.hasPrefix("AXNotificationCenter") == true
-                && AX.children(child).contains { (AX.value($0, kAXIdentifierAttribute) as String?) == "title" }
-            if isBanner {
-                let description: String = AX.value(child, kAXDescriptionAttribute) ?? ""
-                result.append((identifier ?? description, child))
-            } else {
-                collectBanners(in: child, depth: depth + 1, into: &result)
-            }
-        }
+    private func parse(_ banner: AXUIElement, id: String) -> EdgeNotification? {
+        guard let parsed = BannerTree.parse(LiveNode(element: banner)) else { return nil }
+        return EdgeNotification(id: id, app: parsed.app, title: parsed.title, subtitle: parsed.subtitle, body: parsed.body, date: Date())
     }
 
-    private func parse(_ banner: AXUIElement, id: String) -> EdgeNotification? {
-        var fields: [String: String] = [:]
-        for child in AX.children(banner) {
-            guard let key: String = AX.value(child, kAXIdentifierAttribute),
-                  let value: String = AX.value(child, kAXValueAttribute) else { continue }
-            fields[key] = value
-        }
-        let title = fields["title"] ?? ""
-        let subtitle = fields["subtitle"] ?? ""
-        let body = fields["body"] ?? ""
-        guard !(title.isEmpty && body.isEmpty) else { return nil }
+    private func recordHealth(trusted: Bool, running: Bool, banners: Int, unrecognised: Int) {
+        let new = healthTracker.record(trusted: trusted, running: running, banners: banners, unrecognised: unrecognised)
+        guard new != health else { return }
+        health = new
+        notificationsLog.notice("\(new.detail, privacy: .public)")
+    }
 
-        // The description is "<App>, <title>, <subtitle>, <body>"; strip the known
-        // suffix rather than splitting on commas, since app names can contain them.
-        let description: String = AX.value(banner, kAXDescriptionAttribute) ?? ""
-        let suffix = [title, subtitle, body].filter { !$0.isEmpty }.joined(separator: ", ")
-        let app: String
-        if description.hasSuffix(", " + suffix) {
-            app = String(description.dropLast(suffix.count + 2))
-        } else {
-            app = description.components(separatedBy: ", ").first ?? "Notification"
-        }
-        return EdgeNotification(id: id, app: app.isEmpty ? "Notification" : app, title: title,
-                                subtitle: subtitle, body: body, date: Date())
+    /// `EDGEDECK_AX_DUMP=<file>` saves Notification Center's tree whenever a banner (or something that
+    /// looks like one) is on screen, to capture a fixture for the tests. It holds the banner's text.
+    private func dumpIfAsked(_ windows: [LiveNode], found: Int) {
+        guard found > 0, let path = ProcessInfo.processInfo.environment["EDGEDECK_AX_DUMP"] else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(windows.map { AXSnapshot($0) }) { try? data.write(to: URL(fileURLWithPath: path)) }
     }
 
     private func showToast(_ notification: EdgeNotification) {
