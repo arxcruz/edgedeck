@@ -22,7 +22,7 @@ let package = Package(
         .testTarget(name: "EdgeSensorsTests", dependencies: ["EdgeSensors"], path: "Tests/EdgeSensorsTests"),
         // Alerts, Currency pairs, Quotes and Yahoo Finance parsing (pure, unit-tested).
         .target(name: "EdgeMarkets", path: "Sources/EdgeMarkets"),
-        .testTarget(name: "EdgeMarketsTests", dependencies: ["EdgeMarkets"], path: "Tests/EdgeMarketsTests"),
+        .testTarget(name: "EdgeMarketsTests", dependencies: ["EdgeMarkets"], path: "Tests/EdgeMarketsTests", resources: [.copy("Fixtures")]),
         // Quota and event parsing for the Codex and Antigravity agents (pure, unit-tested).
         .target(name: "EdgeAgents", path: "Sources/EdgeAgents"),
         .testTarget(name: "EdgeAgentsTests", dependencies: ["EdgeAgents"], path: "Tests/EdgeAgentsTests"),
