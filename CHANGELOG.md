@@ -3,6 +3,12 @@
 What changed in each EdgeDeck release. Downloads are on the
 [Releases](https://github.com/arxcruz/edgedeck/releases) page.
 
+## Unreleased
+
+- **AI Agents** shows headless runs: `codex exec` and `agy -p` get a working row while they run, and the
+  row clears when they finish. Before, a run without a terminal never appeared unless the desktop app
+  was open. Codex and Antigravity rows now use each app's own icon instead of "Cx" and "Ag".
+
 ## 0.4.0 — 2026-12-13
 
 - **Notifications** says why it is empty when it can't read macOS: **Allow Accessibility to see
