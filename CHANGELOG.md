@@ -3,7 +3,7 @@
 What changed in each EdgeDeck release. Downloads are on the
 [Releases](https://github.com/arxcruz/edgedeck/releases) page.
 
-## Unreleased
+## 0.4.0 — 2026-12-13
 
 - **Notifications** says why it is empty when it can't read macOS: **Allow Accessibility to see
   notifications**, **Notification Center isn't running**, or **Can't read macOS banners (macOS may have
