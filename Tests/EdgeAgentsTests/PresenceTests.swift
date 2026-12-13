@@ -5,14 +5,15 @@ final class PresenceTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
     /// A made-up process table.
-    private struct Process { var name: String; var terminal = true; var cwd: String? }
+    private struct Process { var name: String; var terminal = true; var cwd: String?; var args: [String] = [] }
 
     private func probe(_ table: [Int32: Process]) -> ProcessProbe {
         ProcessProbe(isAlive: { table[$0] != nil },
                      name: { table[$0]?.name ?? "" },
                      hasTerminal: { table[$0]?.terminal ?? false },
                      workingDirectory: { table[$0]?.cwd },
-                     pids: { name in table.filter { $0.value.name.lowercased().contains(name) }.map(\.key).sorted() })
+                     pids: { name in table.filter { $0.value.name.lowercased().contains(name) }.map(\.key).sorted() },
+                     arguments: { table[$0]?.args ?? [] })
     }
 
     private func event(_ name: String = "Stop", tool: String? = nil, age: TimeInterval = 10, cwd: String = "/work/app",
@@ -36,6 +37,32 @@ final class PresenceTests: XCTestCase {
         XCTAssertEqual(event("PreToolUse", tool: "Edit").state, .running("Edit"))
         XCTAssertEqual(event("PreToolUse").state, .running(""))
         XCTAssertEqual(event("UserPromptSubmit").state, .thinking)
+    }
+
+    // MARK: Headless runs
+
+    func testHeadlessCodexExecIsLiveWithoutATerminal() {
+        let table: [Int32: Process] = [10: Process(name: "codex", terminal: false, cwd: "/work/app", args: ["exec", "--json"])]
+        XCTAssertEqual(AgentPresence.resolve(event("PreToolUse", pid: 10), kind: .codex, desktopAppRunning: false, probe: probe(table), now: now),
+                       .init(pid: 10))
+        XCTAssertEqual(AgentPresence.resolve(rollout(), desktopAppRunning: false, probe: probe(table), now: now), .init(pid: 10))
+    }
+
+    func testHeadlessAntigravityPrintIsLiveWithoutATerminal() {
+        let table: [Int32: Process] = [10: Process(name: "agy", terminal: false, cwd: "/work/app", args: ["-p", "hi"])]
+        XCTAssertEqual(AgentPresence.resolve(event(pid: 10), kind: .antigravity, desktopAppRunning: false, probe: probe(table), now: now),
+                       .init(pid: 10))
+    }
+
+    func testBackgroundServerAndNonHeadlessProcessesStillDontCount() {
+        let host: [Int32: Process] = [10: Process(name: "codex-code-mode-host", terminal: false, cwd: "/work/app", args: ["exec"])]
+        XCTAssertNil(AgentPresence.resolve(event(pid: 10), kind: .codex, desktopAppRunning: false, probe: probe(host), now: now))
+        let server: [Int32: Process] = [10: Process(name: "codex", terminal: false, cwd: "/work/app", args: ["app-server"])]
+        XCTAssertNil(AgentPresence.resolve(event(pid: 10), kind: .codex, desktopAppRunning: false, probe: probe(server), now: now))
+    }
+
+    func testFinishedHeadlessRunDisappears() {
+        XCTAssertNil(AgentPresence.resolve(event("Stop", pid: 10), kind: .codex, desktopAppRunning: false, probe: probe([:]), now: now))
     }
 
     // MARK: Hook events

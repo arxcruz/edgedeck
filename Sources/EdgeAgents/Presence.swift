@@ -7,9 +7,13 @@ public struct ProcessProbe {
     public var hasTerminal: (Int32) -> Bool
     public var workingDirectory: (Int32) -> String?
     public var pids: (String) -> [Int32]
+    /// The command line's arguments after the program name.
+    public var arguments: (Int32) -> [String]
 
     public init(isAlive: @escaping (Int32) -> Bool, name: @escaping (Int32) -> String, hasTerminal: @escaping (Int32) -> Bool,
-                workingDirectory: @escaping (Int32) -> String?, pids: @escaping (String) -> [Int32]) {
+                workingDirectory: @escaping (Int32) -> String?, pids: @escaping (String) -> [Int32],
+                arguments: @escaping (Int32) -> [String] = { _ in [] }) {
+        self.arguments = arguments
         self.isAlive = isAlive
         self.name = name
         self.hasTerminal = hasTerminal
@@ -27,6 +31,21 @@ public enum AgentKind: String, CaseIterable, Sendable {
         case .codex: ["codex"]
         case .antigravity: ["agy", "antigravity", "antigravity-cli"]
         }
+    }
+
+    /// Arguments that make the CLI run one prompt and exit, with no terminal: `codex exec`, `agy -p`.
+    var headlessArguments: Set<String> {
+        switch self {
+        case .codex: ["exec", "e"]
+        case .antigravity: ["-p", "--print", "--prompt"]
+        }
+    }
+
+    /// A process of this agent, run non-interactively. The name must match exactly so Codex's background
+    /// server, `codex-code-mode-host`, never counts.
+    func isHeadless(_ pid: Int32, probe: ProcessProbe) -> Bool {
+        guard probe.isAlive(pid), processNames.contains(probe.name(pid).lowercased()) else { return false }
+        return !headlessArguments.isDisjoint(with: probe.arguments(pid))
     }
 }
 
@@ -69,9 +88,9 @@ public enum AgentPresence {
             return kind.processNames.contains(where: name.contains) ? candidate : nil
         }
         // Without the sender's pid, look for the agent in a terminal started in the event's folder.
-        let pid = owner.flatMap { probe.hasTerminal($0) ? $0 : nil } ??
+        let pid = owner.flatMap { probe.hasTerminal($0) || kind.isHeadless($0, probe: probe) ? $0 : nil } ??
             (event.pid == nil ? kind.processNames.flatMap(probe.pids).first {
-                probe.hasTerminal($0) && probe.workingDirectory($0) == event.cwd
+                (probe.hasTerminal($0) || kind.isHeadless($0, probe: probe)) && probe.workingDirectory($0) == event.cwd
             } : nil)
         let desktopAlive = kind == .codex ? desktopAppRunning
             : (!event.transcript.contains("/antigravity-cli/") && desktopAppRunning)
@@ -83,7 +102,9 @@ public enum AgentPresence {
     /// terminal process is in its folder, and the rollout changed recently.
     public static func resolve(_ rollout: CodexRollout, desktopAppRunning: Bool, probe: ProcessProbe, now: Date) -> Found? {
         guard now.timeIntervalSince(rollout.updated) < desktopGrace else { return nil }
-        let cliPID = probe.pids("codex").first { probe.hasTerminal($0) && probe.workingDirectory($0) == rollout.cwd }
+        let cliPID = probe.pids("codex").first {
+            (probe.hasTerminal($0) || AgentKind.codex.isHeadless($0, probe: probe)) && probe.workingDirectory($0) == rollout.cwd
+        }
         guard desktopAppRunning || cliPID != nil else { return nil }
         return Found(pid: cliPID)
     }

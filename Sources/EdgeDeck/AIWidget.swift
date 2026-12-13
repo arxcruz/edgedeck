@@ -166,10 +166,7 @@ struct AIWidget: View {
 
     private func quotaRow(_ quota: AgentQuotaUsage) -> some View {
         HStack(spacing: 10) {
-            Text(quota.name == "Codex" ? "Cx" : "Ag")
-                .font(.system(size: 11, weight: .heavy, design: .rounded))
-                .frame(width: 22, height: 22)
-                .background(Theme.tile, in: RoundedRectangle(cornerRadius: 5))
+            VendorGlyph(codex: quota.name == "Codex", size: 22)
             Text(quota.name)
                 .font(.system(size: 14, weight: .bold, design: .rounded))
                 .frame(width: 74, alignment: .leading)
@@ -261,10 +258,7 @@ private struct AgentRow: View {
                     } else if session.tool == .opencode {
                         OpenCodeIcon(size: 36)
                     } else {
-                        Text(session.tool == .codex ? "Cx" : "Ag")
-                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                            .frame(width: 36, height: 36)
-                            .background(Theme.tile, in: RoundedRectangle(cornerRadius: 9))
+                        VendorGlyph(codex: session.tool == .codex, size: 36)
                     }
                 }
                 VStack(alignment: .leading, spacing: 3) {
@@ -664,5 +658,23 @@ private struct Check: View {
         Label(label, systemImage: on ? "checkmark.circle.fill" : "circle")
             .font(.system(size: 12, weight: .semibold, design: .rounded))
             .foregroundStyle(on ? Color(hex: "#30D158") : Theme.secondaryText)
+    }
+}
+
+
+/// The Codex or Antigravity app's own icon, or the two-letter mark when that app isn't installed.
+struct VendorGlyph: View {
+    let codex: Bool
+    let size: CGFloat
+
+    var body: some View {
+        if let image = AppLocator.icon(for: codex ? "com.openai.codex" : "com.google.antigravity") {
+            AppIcon(image: image, size: size)
+        } else {
+            Text(codex ? "Cx" : "Ag")
+                .font(.system(size: size * 0.42, weight: .heavy, design: .rounded))
+                .frame(width: size, height: size)
+                .background(Theme.tile, in: RoundedRectangle(cornerRadius: size / 4))
+        }
     }
 }

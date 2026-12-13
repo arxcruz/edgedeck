@@ -859,7 +859,8 @@ final class AIModel: ObservableObject {
         name: { processName($0) },
         hasTerminal: { tty(of: $0) != nil },
         workingDirectory: { workingDirectory(of: $0) },
-        pids: { pids(named: $0) })
+        pids: { pids(named: $0) },
+        arguments: { arguments($0) })
 
     private static func agentState(_ state: HookState) -> AgentState {
         switch state {
@@ -1086,6 +1087,19 @@ final class AIModel: ObservableObject {
             env[String(entry[..<eq])] = String(entry[entry.index(after: eq)...])
         }
         return env
+    }
+
+    /// A process's command-line arguments after the program name (same user only).
+    static func arguments(_ pid: pid_t) -> [String] {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > 4 else { return [] }
+        let argc = Int(buffer.withUnsafeBytes { $0.load(as: Int32.self) })
+        // The executable path, then argv[0...argc-1].
+        let strings = buffer[4..<size].split(separator: 0, omittingEmptySubsequences: true)
+        return strings.dropFirst(2).prefix(max(argc - 1, 0)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// PIDs of processes whose executable name contains `name`.
