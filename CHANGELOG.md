@@ -9,6 +9,12 @@ What changed in each EdgeDeck release. Downloads are on the
   row clears when they finish. Before, a run without a terminal never appeared unless the desktop app
   was open. Codex and Antigravity rows now use each app's own icon instead of "Cx" and "Ag".
 
+- **Now Playing** no longer gets stuck on "Now Playing isn't available on this macOS version". If the
+  media helper died a few times in a row (macOS media services restarting, sleep and wake), EdgeDeck
+  gave up until it was relaunched. Now it says **Now Playing stopped responding. Retrying…**, tries
+  again every 30 seconds and recovers by itself. The macOS message only shows when macOS really has
+  removed the calls Now Playing uses.
+
 ## 0.4.0 — 2026-12-13
 
 - **Notifications** says why it is empty when it can't read macOS: **Allow Accessibility to see

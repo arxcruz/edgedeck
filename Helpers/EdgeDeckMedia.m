@@ -88,7 +88,7 @@ void edgedeck_media_run(void *perl, void *cv) {
     MRRegister registerForNotifications = (MRRegister)dlsym(mr, "MRMediaRemoteRegisterForNowPlayingNotifications");
     if (!getInfo || !getIsPlaying || !getPID || !sendCommand || !setElapsed || !registerForNotifications) {
         fprintf(stderr, "EdgeDeckMedia: MediaRemote symbols unavailable\n");
-        exit(2);
+        exit(69);  // EX_UNAVAILABLE: NowPlayingModel stops retrying on this status
     }
 
     registerForNotifications(dispatch_get_main_queue());

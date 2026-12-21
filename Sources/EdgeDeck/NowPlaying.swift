@@ -79,8 +79,9 @@ final class NowPlayingModel: ObservableObject {
             let data = handle.availableData
             DispatchQueue.main.async { self?.receive(data) }
         }
-        process.terminationHandler = { [weak self] _ in
-            DispatchQueue.main.async { self?.helperExited() }
+        process.terminationHandler = { [weak self] process in
+            let status = process.terminationStatus
+            DispatchQueue.main.async { self?.helperExited(status: status) }
         }
 
         do {
@@ -92,18 +93,27 @@ final class NowPlayingModel: ObservableObject {
         }
     }
 
-    private func helperExited() {
+    private func helperExited(status: Int32) {
         process = nil
         input = nil
         buffer.removeAll()
-        // Restart, but give up if it keeps dying (e.g. a future macOS blocks it).
-        recentFailures = recentFailures.filter { $0 > Date().addingTimeInterval(-60) } + [Date()]
-        if recentFailures.count >= 5 {
+        // Exit status 69 (EX_UNAVAILABLE) is the helper saying MediaRemote's calls are gone: a macOS update
+        // removed them, and retrying won't bring them back.
+        if status == 69 {
             unavailableReason = "Now Playing isn't available on this macOS version"
             info = nil
             return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.start() }
+        // Anything else (media services restarting, sleep and wake) passes. Restart quickly,
+        // and if it keeps dying, slowly, but never give up: the next report clears the message.
+        recentFailures = recentFailures.filter { $0 > Date().addingTimeInterval(-60) } + [Date()]
+        var delay = 2.0
+        if recentFailures.count >= 5 {
+            unavailableReason = "Now Playing stopped responding. Retrying…"
+            info = nil
+            delay = 30
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.start() }
     }
 
     private func receive(_ data: Data) {
