@@ -290,6 +290,18 @@ _Avoid_: Waiting, blocked, pending permission
 Installing EdgeDeck's bridge into one Profile so it reports events (and, for Claude Code, rate limits). Without it EdgeDeck still sees Sessions, but cannot tell when one Needs you. Its reverse is **Disconnect**.
 _Avoid_: Setup, install, link
 
+**Quota**:
+How much of a usage window (5 hours or a week) an Agent tool's plan has used, as the tool itself reports it. Quotas come only from data on this Mac, never from asking the provider; Antigravity's Quotas are per model family (Gemini, Argon, Other).
+_Avoid_: Rate limit, usage, credits
+
+**Last reading**:
+The most recent Quota an Agent tool reported, kept after the tool stops so its row never disappears. It is refreshed when the tool runs again. Once a window's reset time has passed, that window reads as unused.
+_Avoid_: Cache, snapshot
+
+**Stale**:
+A Last reading more than an hour old whose window has not reset yet. It is shown dimmed with its age, because use elsewhere may have changed it.
+_Avoid_: Old, expired, outdated
+
 ### Two Macs
 
 **Host**:

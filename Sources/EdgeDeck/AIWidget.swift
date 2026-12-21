@@ -22,8 +22,7 @@ struct AIWidget: View {
     }
 
     private var hasUsage: Bool {
-        !ai.claudeUsage.isEmpty || (ai.openCodeUsage?.messages ?? 0) > 0 ||
-        ai.codexQuota != nil || !ai.antigravityQuotas.isEmpty
+        !ai.quotaRows.isEmpty || (ai.openCodeUsage?.messages ?? 0) > 0
     }
 
     private var tapToFlip: Bool {
@@ -58,11 +57,19 @@ struct AIWidget: View {
                 if model.config.ai.quotaPresentation == .split && hasUsage {
                     viewPicker
                     if quotaPage.showingQuotas {
-                        ScrollView { usage }
+                        ScrollView { usage() }
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else { sessions }
+                } else if hasUsage {
+                    // Together: only the Quota rows that fit in under half the space, so Sessions keep room;
+                    // the rest are on the other layouts.
+                    GeometryReader { geo in
+                        VStack(spacing: 10) {
+                            usage(maxRows: max(1, Int((geo.size.height * 0.45 - 20) / 31)))
+                            sessions
+                        }
+                    }
                 } else {
-                    if hasUsage { usage }
                     sessions
                 }
             }
@@ -80,7 +87,7 @@ struct AIWidget: View {
 
     private var quotasFace: some View {
         Tile(title: "AI Quotas", symbol: "chart.bar.fill", accent: Theme.accent(for: .ai)) {
-            ScrollView { usage }
+            ScrollView { usage() }
         }
     }
 
@@ -132,47 +139,48 @@ struct AIWidget: View {
         .buttonStyle(PressableStyle())
     }
 
-    private var usage: some View {
-        VStack(spacing: 6) {
-            ForEach(ai.claudeUsage, id: \.profile) { u in
-                HStack(spacing: 10) {
-                    AppIcon(image: AppLocator.icon(for: "com.anthropic.claudefordesktop"), size: 22)
-                    Text(ai.claudeUsage.count > 1 || ai.profiles.count > 1 ? u.profile : "Claude")
-                        .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .frame(width: 74, alignment: .leading)
-                        .lineLimit(1)
-                    LimitBar(label: "5h", percent: u.fiveHour, resets: u.fiveHourResets)
-                    LimitBar(label: "Week", percent: u.sevenDay, resets: u.sevenDayResets)
+    /// Claude, Codex, Antigravity's model families, then OpenCode; at most `maxRows` of them.
+    private func usage(maxRows: Int = .max) -> some View {
+        let showOpenCode = (ai.openCodeUsage?.messages ?? 0) > 0
+        let quotaRows = Array(ai.quotaRows.prefix(maxRows))
+        let claudeRows = ai.quotaRows.filter { $0.tool == .claude }.count
+        return TimelineView(.periodic(from: .now, by: 60)) { context in
+            VStack(spacing: 6) {
+                ForEach(quotaRows) { row in
+                    quotaRow(row, title: row.tool == .claude && claudeRows <= 1 && ai.profiles.count <= 1 ? "Claude" : row.usage.name,
+                             now: context.date)
+                }
+                if showOpenCode && quotaRows.count < maxRows, let oc = ai.openCodeUsage {
+                    HStack(spacing: 10) {
+                        OpenCodeIcon(size: 22)
+                        Text("OpenCode").font(.system(size: 14, weight: .bold, design: .rounded)).frame(width: 74, alignment: .leading)
+                        Text("Today  \(Self.tokens(oc.tokens)) tokens · \(oc.messages) replies" + (model.config.ai.showCost ? String(format: " · $%.2f", oc.cost) : ""))
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
-            if let oc = ai.openCodeUsage, oc.messages > 0 {
-                HStack(spacing: 10) {
-                    OpenCodeIcon(size: 22)
-                    Text("OpenCode").font(.system(size: 14, weight: .bold, design: .rounded)).frame(width: 74, alignment: .leading)
-                    Text("Today  \(Self.tokens(oc.tokens)) tokens · \(oc.messages) replies" + (model.config.ai.showCost ? String(format: " · $%.2f", oc.cost) : ""))
-                        .font(.system(size: 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-            }
-            if let quota = ai.codexQuota { quotaRow(quota) }
-            ForEach(ai.antigravityQuotas, id: \.name) { quota in quotaRow(quota) }
+            .foregroundStyle(.white)
+            .padding(10)
+            .background(Theme.tileRaised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .foregroundStyle(.white)
-        .padding(10)
-        .background(Theme.tileRaised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    private func quotaRow(_ quota: AgentQuotaUsage) -> some View {
+    private func quotaRow(_ row: QuotaRow, title: String, now: Date) -> some View {
         HStack(spacing: 10) {
-            VendorGlyph(codex: quota.name == "Codex", size: 22)
-            Text(quota.name)
+            switch row.tool {
+            case .claude: AppIcon(image: AppLocator.icon(for: "com.anthropic.claudefordesktop"), size: 22)
+            case .codex: VendorGlyph(codex: true, size: 22)
+            case .antigravity: VendorGlyph(codex: false, size: 22)
+            }
+            Text(title)
                 .font(.system(size: 14, weight: .bold, design: .rounded))
                 .frame(width: 74, alignment: .leading)
                 .lineLimit(1)
-            ForEach(quota.windows, id: \.label) { window in
-                LimitBar(label: window.label, percent: window.used, resets: window.resets)
+            ForEach(row.usage.shown(now: now), id: \.label) { window in
+                LimitBar(window: window, now: now)
             }
         }
     }
@@ -209,24 +217,31 @@ struct AIWidget: View {
     }
 }
 
+/// One Quota window: used percentage and when it resets. A window whose reset has passed says
+/// "reset"; a Stale one is dimmed and says how old it is.
 private struct LimitBar: View {
-    let label: String
-    let percent: Double?
-    let resets: Date?
+    let window: ShownQuotaWindow
+    let now: Date
 
     var body: some View {
-        let value = (percent ?? 0) / 100
+        let value = window.used / 100
         let color = Theme.load(value)
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 4) {
-                Text(label).foregroundStyle(Theme.secondaryText)
-                Text(percent.map { "\(Int($0.rounded()))%" } ?? "—").foregroundStyle(.white)
+                Text(window.label).foregroundStyle(Theme.secondaryText)
+                Text("\(Int(window.used.rounded()))%").foregroundStyle(.white)
                 Spacer(minLength: 0)
-                if let resets, resets > Date() {
-                    Text("resets \(resets.formatted(date: Calendar.current.isDateInToday(resets) ? .omitted : .abbreviated, time: .shortened))")
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
+                Group {
+                    if window.isReset {
+                        Text("reset")
+                    } else if let since = window.staleSince {
+                        Text(Self.age(now.timeIntervalSince(since)))
+                    } else if let resets = window.resets {
+                        Text("resets \(resets.formatted(date: Calendar.current.isDateInToday(resets) ? .omitted : .abbreviated, time: .shortened))")
+                    }
                 }
+                .foregroundStyle(Theme.secondaryText)
+                .lineLimit(1)
             }
             .font(.system(size: 12, weight: .semibold, design: .rounded))
             .monospacedDigit()
@@ -238,6 +253,13 @@ private struct LimitBar: View {
             }
             .frame(height: 6)
         }
+        .opacity(window.staleSince == nil ? 1 : 0.5)
+    }
+
+    /// "3h ago", "4d ago".
+    static func age(_ seconds: TimeInterval) -> String {
+        let hours = Int(seconds / 3600)
+        return hours < 24 ? "\(max(1, hours))h ago" : "\(hours / 24)d ago"
     }
 }
 
@@ -423,7 +445,9 @@ struct ConnectEditor: View {
                                 .foregroundStyle(Theme.secondaryText)
                             Spacer()
                             Button(connected ? "Disconnect" : "Connect") {
-                                if connected { ai.disconnectAdditional(kind) } else { ai.connectAdditional(kind) }
+                                let done = connected ? ai.disconnectAdditional(kind) : ai.connectAdditional(kind)
+                                // Codex's Quota needs no Connect; Disconnect is how its row is removed.
+                                if done && kind == .codex { model.configStore.update { $0.ai.hideCodexQuota = connected } }
                             }
                             .buttonStyle(PressableStyle())
                         }

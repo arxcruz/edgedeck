@@ -72,13 +72,13 @@ struct AgentSession: Identifiable, Equatable {
     var cost: Double? = nil
 }
 
-struct ClaudeUsage: Equatable {
-    let profile: String
-    let fiveHour: Double?
-    let fiveHourResets: Date?
-    let sevenDay: Double?
-    let sevenDayResets: Date?
-    let updated: Date
+/// One row of AI Quotas: an Agent tool's (or a Claude Profile's, or an Antigravity model family's)
+/// Last reading.
+struct QuotaRow: Equatable, Identifiable {
+    enum Tool: Equatable { case claude, codex, antigravity }
+    let id: String
+    let tool: Tool
+    let usage: AgentQuotaUsage
 }
 
 struct OpenCodeUsage: Equatable {
@@ -450,10 +450,9 @@ enum OpenCodeConnection {
 
 final class AIModel: ObservableObject {
     @Published private(set) var sessions: [AgentSession] = []
-    @Published private(set) var claudeUsage: [ClaudeUsage] = []
+    /// Claude Profiles first, then Codex, then Antigravity's model families.
+    @Published private(set) var quotaRows: [QuotaRow] = []
     @Published private(set) var openCodeUsage: OpenCodeUsage?
-    @Published private(set) var codexQuota: AgentQuotaUsage?
-    @Published private(set) var antigravityQuotas: [AgentQuotaUsage] = []
     @Published private(set) var profiles: [ClaudeProfile] = []
     /// Profiles the user hid; listed in the Editor so they can be shown again.
     @Published private(set) var hiddenProfiles: [ClaudeProfile] = []
@@ -483,6 +482,10 @@ final class AIModel: ObservableObject {
     private var usageRead = Date.distantPast
     private var cachedOpenCodeUsage: OpenCodeUsage?
     private let queue = DispatchQueue(label: "edgedeck.ai")
+    /// Each Agent tool's Last reading, kept across launches. Used only on `queue`.
+    private let quotaReadings = QuotaReadings(url: AdditionalAgentConnection.root.appendingPathComponent("quota-readings.json"))
+    /// The one-time search of older Codex rollouts for a Last reading has run.
+    private var codexQuotaSearched = false
     /// Per profile key: last hook event per Claude session id.
     private var hookEvents: [String: [String: HookEvent]] = [:]
     private var eventOffsets: [String: UInt64] = [:]
@@ -618,16 +621,20 @@ final class AIModel: ObservableObject {
         refreshProfiles()
     }
 
-    func connectAdditional(_ kind: AdditionalAgentConnection.Kind) {
-        do { connectionMessage = try AdditionalAgentConnection.connect(kind) }
-        catch { connectionMessage = "Couldn't connect \(kind.rawValue): \(error.localizedDescription)" }
-        refreshProfiles()
+    /// Returns whether it connected.
+    @discardableResult
+    func connectAdditional(_ kind: AdditionalAgentConnection.Kind) -> Bool {
+        defer { refreshProfiles() }
+        do { connectionMessage = try AdditionalAgentConnection.connect(kind); return true }
+        catch { connectionMessage = "Couldn't connect \(kind.rawValue): \(error.localizedDescription)"; return false }
     }
 
-    func disconnectAdditional(_ kind: AdditionalAgentConnection.Kind) {
-        do { connectionMessage = try AdditionalAgentConnection.disconnect(kind) }
-        catch { connectionMessage = "Couldn't disconnect \(kind.rawValue): \(error.localizedDescription)" }
-        refreshProfiles()
+    /// Returns whether it disconnected.
+    @discardableResult
+    func disconnectAdditional(_ kind: AdditionalAgentConnection.Kind) -> Bool {
+        defer { refreshProfiles() }
+        do { connectionMessage = try AdditionalAgentConnection.disconnect(kind); return true }
+        catch { connectionMessage = "Couldn't disconnect \(kind.rawValue): \(error.localizedDescription)"; return false }
     }
 
     private var openCodeDatabase: String {
@@ -781,13 +788,16 @@ final class AIModel: ObservableObject {
         }
         let profiles = profiles
         let opencodePath = openCodeDatabase
+        // A Claude Profile's Quota row shows while its statusline is connected; Antigravity's while it is.
+        let claudeQuotaProfiles = profiles.filter { connectionStatus[$0.key]?.statusline ?? false }
+        let showCodexQuota = !settings.hideCodexQuota
+        let showAntigravityQuota = additionalStatus[.antigravity] ?? false
         queue.async { [weak self] in
             guard let self else { return }
             var sessions: [AgentSession] = []
-            var usage: [ClaudeUsage] = []
             for profile in profiles {
                 readHookEvents(profile)
-                if let u = readStatusline(profile) { usage.append(u) }
+                if let u = readStatusline(profile) { quotaReadings.update("claude:\(profile.key)", [u]) }
                 sessions += readClaudeSessions(profile, label: profiles.count > 1 ? profile.name : nil)
             }
             readOpenCodeEvents()
@@ -825,8 +835,21 @@ final class AIModel: ObservableObject {
             }
             let codexIDs = Set(sessions.filter { $0.tool == .codex }.map(\.id))
             let rollouts = AdditionalAgentReader.codexRollouts(now: now)
-            let codexQuota = rollouts.sorted { $0.updated > $1.updated }.compactMap(\.quota).first
-            let antigravityQuotas = AdditionalAgentReader.antigravityQuota(now: now)
+            if quotaReadings["codex"].isEmpty && !codexQuotaSearched {
+                codexQuotaSearched = true
+                if let quota = AdditionalAgentReader.newestCodexQuota() { quotaReadings.update("codex", [quota]) }
+            }
+            if let quota = rollouts.sorted(by: { $0.updated > $1.updated }).compactMap(\.quota).first {
+                quotaReadings.update("codex", [quota])
+            }
+            quotaReadings.update("antigravity", AdditionalAgentReader.antigravityQuota())
+            var quotaRows: [QuotaRow] = claudeQuotaProfiles.compactMap { profile in
+                self.quotaReadings["claude:\(profile.key)"].first.map { QuotaRow(id: "claude:\(profile.key)", tool: .claude, usage: $0) }
+            }
+            if showCodexQuota { quotaRows += quotaReadings["codex"].map { QuotaRow(id: "codex", tool: .codex, usage: $0) } }
+            if showAntigravityQuota {
+                quotaRows += quotaReadings["antigravity"].map { QuotaRow(id: "antigravity:\($0.name)", tool: .antigravity, usage: $0) }
+            }
             for rollout in rollouts {
                 let id = "codex:\(rollout.id)"
                 guard !codexIDs.contains(id),
@@ -845,10 +868,8 @@ final class AIModel: ObservableObject {
                 if sessions != self.sessions { self.sessions = sessions }
                 let current = Set(sessions.filter(\.state.needsYou).map(Self.toastKey))
                 if !self.dismissedToasts.isSubset(of: current) { self.dismissedToasts.formIntersection(current) }
-                if usage != self.claudeUsage { self.claudeUsage = usage }
+                if quotaRows != self.quotaRows { self.quotaRows = quotaRows }
                 if ocUsage != self.openCodeUsage { self.openCodeUsage = ocUsage }
-                if codexQuota != self.codexQuota { self.codexQuota = codexQuota }
-                if antigravityQuotas != self.antigravityQuotas { self.antigravityQuotas = antigravityQuotas }
             }
         }
     }
@@ -1017,7 +1038,7 @@ final class AIModel: ObservableObject {
         }
     }
 
-    private func readStatusline(_ profile: ClaudeProfile) -> ClaudeUsage? {
+    private func readStatusline(_ profile: ClaudeProfile) -> AgentQuotaUsage? {
         let url = profile.dataDirectory.appendingPathComponent("statusline.json")
         guard let data = try? Data(contentsOf: url),
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -1031,16 +1052,9 @@ final class AIModel: ObservableObject {
         }
         let limits = json["rate_limits"] as? [String: Any] ?? [:]
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-        let now = Date()
-        func window(_ key: String) -> (Double?, Date?) {
-            let w = limits[key] as? [String: Any] ?? [:]
-            let reset = Self.date(w["resets_at"] ?? w["reset_at"] ?? w["resets"])
-            let trusted = trustedClaudeWindow(used: (w["used_percentage"] as? NSNumber)?.doubleValue, resets: reset, modified: modified, now: now)
-            return (trusted?.used, trusted?.resets)
-        }
-        let five = window("five_hour"), seven = window("seven_day")
-        guard five.0 != nil || seven.0 != nil else { return nil }
-        return ClaudeUsage(profile: profile.name, fiveHour: five.0, fiveHourResets: five.1, sevenDay: seven.0, sevenDayResets: seven.1, updated: modified)
+        let windows = ClaudeQuota.windows(limits, date: Self.date)
+        // A payload without rate limits (e.g. before a new Session's first reply) is no reading at all.
+        return windows.isEmpty ? nil : AgentQuotaUsage(name: profile.name, windows: windows, readAt: modified)
     }
 
     /// Epoch seconds / milliseconds or an ISO-8601 string.
