@@ -19,8 +19,8 @@ final class AgentsTests: XCTestCase {
     func testAntigravityGroupsWindowsByFamilyWithFiveHourFirst() {
         let quota = AntigravityQuota.parse(data(["quota": [
             "gemini-weekly": bucket(0.5), "gemini-5h": bucket(0.75),
-            "3p-5h": bucket(1), "gemini-argon-wtu-5h": bucket(0.9),
-        ]]), now: now)
+            "3p-5h": bucket(0.8), "gemini-argon-wtu-5h": bucket(0.9),
+        ]]), readAt: now)
         XCTAssertEqual(quota.map(\.name), ["Gemini", "Argon", "Other"])
         XCTAssertEqual(quota[0].windows.map(\.label), ["5h", "Week"])
         XCTAssertEqual(quota[0].windows[0].used, 25, accuracy: 0.001)
@@ -28,7 +28,7 @@ final class AgentsTests: XCTestCase {
     }
 
     func testAntigravityNamesUnknownFamiliesFromTheirKey() {
-        let quota = AntigravityQuota.parse(data(["quota": ["claude-sonnet-5h": bucket(0.5)]]), now: now)
+        let quota = AntigravityQuota.parse(data(["quota": ["claude-sonnet-5h": bucket(0.5)]]), readAt: now)
         XCTAssertEqual(quota.map(\.name), ["Claude Sonnet"])
     }
 
@@ -37,34 +37,86 @@ final class AgentsTests: XCTestCase {
             "gemini-5h": bucket(0.5, disabled: true),
             "gemini-weekly": bucket(1.5),
             "3p-5h": bucket(-0.1),
-            "3p-weekly": bucket(0.5, reset: -1),
             "other-monthly": bucket(0.5),
-        ]]), now: now)
+        ]]), readAt: now)
         XCTAssertEqual(quota, [])
     }
 
+    func testAntigravityKeepsAWindowWhoseResetHasPassed() {
+        let quota = AntigravityQuota.parse(data(["quota": ["gemini-5h": bucket(0, reset: -1)]]), readAt: now)
+        XCTAssertEqual(quota.first?.windows.first?.used ?? 0, 100, accuracy: 0.001)
+    }
+
+    func testAntigravityHidesUnusedFamiliesButNeverGemini() {
+        let quota = AntigravityQuota.parse(data(["quota": [
+            "gemini-5h": bucket(1), "gemini-weekly": bucket(1),
+            "3p-5h": bucket(1), "3p-weekly": bucket(1), "gemini-argon-wtu-5h": bucket(1),
+        ]]), readAt: now)
+        XCTAssertEqual(quota.map(\.name), ["Gemini"])
+    }
+
     func testAntigravityWithoutQuotaOrWithGarbageIsEmpty() {
-        XCTAssertEqual(AntigravityQuota.parse(data(["other": 1]), now: now), [])
-        XCTAssertEqual(AntigravityQuota.parse(Data("not json".utf8), now: now), [])
+        XCTAssertEqual(AntigravityQuota.parse(data(["other": 1]), readAt: now), [])
+        XCTAssertEqual(AntigravityQuota.parse(Data("not json".utf8), readAt: now), [])
     }
 
     func testAntigravityBucketWithoutResetStillShows() {
-        let quota = AntigravityQuota.parse(data(["quota": ["gemini-5h": ["remaining_fraction": 0.2]]]), now: now)
+        let quota = AntigravityQuota.parse(data(["quota": ["gemini-5h": ["remaining_fraction": 0.2]]]), readAt: now)
         XCTAssertEqual(quota.first?.windows.first?.resets, nil)
         XCTAssertEqual(quota.first?.windows.first?.used ?? 0, 80, accuracy: 0.001)
     }
 
     // MARK: Claude
 
-    func testClaudeWindowIsTrustedOnlyWhileFreshAndInRange() {
-        let fresh = now.addingTimeInterval(-60), reset = now.addingTimeInterval(600)
-        XCTAssertEqual(trustedClaudeWindow(used: 40, resets: reset, modified: fresh, now: now)?.used, 40)
-        XCTAssertEqual(trustedClaudeWindow(used: 40, resets: nil, modified: fresh, now: now)?.used, 40)
-        XCTAssertNil(trustedClaudeWindow(used: nil, resets: reset, modified: fresh, now: now))
-        XCTAssertNil(trustedClaudeWindow(used: 101, resets: reset, modified: fresh, now: now))
-        XCTAssertNil(trustedClaudeWindow(used: -1, resets: reset, modified: fresh, now: now))
-        XCTAssertNil(trustedClaudeWindow(used: 40, resets: now.addingTimeInterval(-1), modified: fresh, now: now))
-        XCTAssertNil(trustedClaudeWindow(used: 40, resets: reset, modified: now.addingTimeInterval(-3601), now: now))
+    func testClaudeWindowsKeepInRangeReadingsIncludingPastResets() {
+        let reset = now.addingTimeInterval(-600)
+        let windows = ClaudeQuota.windows([
+            "five_hour": ["used_percentage": 40, "resets_at": reset],
+            "seven_day": ["used_percentage": 101],
+        ]) { $0 as? Date }
+        XCTAssertEqual(windows, [AgentQuotaWindow(label: "5h", used: 40, resets: reset)])
+        XCTAssertEqual(ClaudeQuota.windows([:]) { $0 as? Date }, [])
+    }
+
+    // MARK: Last reading
+
+    private func reading(_ used: Double, resets: TimeInterval?, readAgo: TimeInterval) -> AgentQuotaUsage {
+        AgentQuotaUsage(name: "Codex", windows: [AgentQuotaWindow(label: "5h", used: used, resets: resets.map(now.addingTimeInterval))],
+                        readAt: now.addingTimeInterval(-readAgo))
+    }
+
+    func testFreshReadingShowsAsReported() {
+        let shown = reading(40, resets: 600, readAgo: 60).shown(now: now)[0]
+        XCTAssertEqual(shown.used, 40)
+        XCTAssertFalse(shown.isReset)
+        XCTAssertNil(shown.staleSince)
+    }
+
+    func testReadingPastItsResetReadsUnused() {
+        let shown = reading(90, resets: -1, readAgo: 5 * 86_400).shown(now: now)[0]
+        XCTAssertEqual(shown.used, 0)
+        XCTAssertTrue(shown.isReset)
+        XCTAssertNil(shown.resets)
+        XCTAssertNil(shown.staleSince)
+    }
+
+    func testReadingOlderThanAnHourIsStale() {
+        XCTAssertEqual(reading(40, resets: 600, readAgo: 3601).shown(now: now)[0].staleSince, now.addingTimeInterval(-3601))
+        XCTAssertNil(reading(40, resets: 600, readAgo: 3599).shown(now: now)[0].staleSince)
+        XCTAssertEqual(reading(40, resets: nil, readAgo: 86_400).shown(now: now)[0].used, 40)
+    }
+
+    func testStoreKeepsOnlyNewerNonEmptyReadingsAcrossLaunches() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("quota-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = QuotaReadings(url: url)
+        XCTAssertTrue(store.update("codex", [reading(40, resets: 600, readAgo: 60)]))
+        XCTAssertFalse(store.update("codex", [reading(10, resets: 600, readAgo: 120)]))
+        XCTAssertFalse(store.update("codex", [AgentQuotaUsage(name: "Codex", windows: [], readAt: now)]))
+        XCTAssertFalse(store.update("codex", []))
+        XCTAssertEqual(QuotaReadings(url: url)["codex"].first?.windows.first?.used, 40)
+        store.remove("codex")
+        XCTAssertEqual(QuotaReadings(url: url)["codex"], [])
     }
 
     // MARK: Codex rollouts
@@ -84,12 +136,12 @@ final class AgentsTests: XCTestCase {
     }
 
     private func parse(_ rows: [Any]) -> CodexRollout? {
-        CodexRollout.parse(head: lines([meta]), tail: lines(rows), modified: now, now: now)
+        CodexRollout.parse(head: lines([meta]), tail: lines(rows), modified: now)
     }
 
     func testRolloutNeedsIdAndCwdInItsFirstLine() {
-        XCTAssertNil(CodexRollout.parse(head: Data("{}".utf8), tail: Data(), modified: now, now: now))
-        XCTAssertNil(CodexRollout.parse(head: Data("garbage".utf8), tail: Data(), modified: now, now: now))
+        XCTAssertNil(CodexRollout.parse(head: Data("{}".utf8), tail: Data(), modified: now))
+        XCTAssertNil(CodexRollout.parse(head: Data("garbage".utf8), tail: Data(), modified: now))
         let rollout = parse([])
         XCTAssertEqual(rollout?.id, "abc")
         XCTAssertEqual(rollout?.cwd, "/work/app")
@@ -113,10 +165,16 @@ final class AgentsTests: XCTestCase {
         XCTAssertEqual(parse(rows)?.quota?.windows.first?.used, 30)
     }
 
-    func testRolloutQuotaSkipsWindowsOfTheWrongLengthOutOfRangeOrReset() {
+    func testRolloutQuotaSkipsWindowsOfTheWrongLengthOrOutOfRange() {
         XCTAssertEqual(parse([event("token_count", limits(primaryMinutes: 60))])?.quota?.windows.map(\.label), ["Week"])
         XCTAssertEqual(parse([event("token_count", limits(primary: 120, secondary: 120))])?.quota, nil)
-        XCTAssertEqual(parse([event("token_count", limits(reset: now.timeIntervalSince1970 - 1))])?.quota, nil)
+    }
+
+    func testRolloutQuotaKeepsWindowsWhoseResetHasPassed() {
+        let quota = parse([event("token_count", limits(reset: now.timeIntervalSince1970 - 1))])?.quota
+        XCTAssertEqual(quota?.windows.map(\.used), [20, 60])
+        XCTAssertEqual(quota?.readAt, now)
+        XCTAssertEqual(quota?.shown(now: now).map(\.isReset), [true, true])
     }
 
     func testRolloutTailMayStartMidLine() {
@@ -124,7 +182,7 @@ final class AgentsTests: XCTestCase {
         ,"cut off":true}
         \(String(decoding: data(event("task_complete")), as: UTF8.self))
         """.utf8)
-        let rollout = CodexRollout.parse(head: lines([meta]), tail: tail, modified: now, now: now)
+        let rollout = CodexRollout.parse(head: lines([meta]), tail: tail, modified: now)
         XCTAssertEqual(rollout?.state, .idle)
     }
 

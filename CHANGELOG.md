@@ -5,6 +5,13 @@ What changed in each EdgeDeck release. Downloads are on the
 
 ## Unreleased
 
+- **AI Quotas** keeps Codex and Gemini (Antigravity) on screen when they aren't running. Before, every
+  quota row vanished an hour after its tool last ran, so in practice only Claude ever showed. Now each
+  row keeps its last reading: a window whose reset time has passed reads **0% reset**, and a reading more
+  than an hour old is dimmed with its age (**4d ago**). It updates as soon as the tool runs again.
+  Disconnecting Codex hides its row; Antigravity's unused "Other" bucket is no longer shown. In the
+  Together layout only the rows that fit are shown, so Sessions keep their room.
+
 - **AI Agents** shows headless runs: `codex exec` and `agy -p` get a working row while they run, and the
   row clears when they finish. Before, a run without a terminal never appeared unless the desktop app
   was open. Codex and Antigravity rows now use each app's own icon instead of "Cx" and "Ag".

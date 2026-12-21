@@ -11,8 +11,9 @@ public struct CodexRollout: Equatable, Sendable {
     public let quota: AgentQuotaUsage?
 
     /// `head` holds the file's first line (the session metadata); `tail` its last part, which may start
-    /// mid-line. Nil when the first line has no id and cwd.
-    public static func parse(head: Data, tail: Data, modified: Date, now: Date) -> CodexRollout? {
+    /// mid-line. Nil when the first line has no id and cwd. The quota is the newest `token_count` reading,
+    /// taken at `modified`; windows whose reset has passed are kept (they then read unused).
+    public static func parse(head: Data, tail: Data, modified: Date) -> CodexRollout? {
         guard let first = head.split(separator: 0x0A).first,
               let metadata = (try? JSONSerialization.jsonObject(with: Data(first))) as? [String: Any],
               let payload = metadata["payload"] as? [String: Any],
@@ -36,10 +37,9 @@ public struct CodexRollout: Equatable, Sendable {
                           let percent = (bucket["used_percent"] as? NSNumber)?.doubleValue,
                           (0...100).contains(percent) else { continue }
                     let reset = (bucket["resets_at"] as? NSNumber).map { Date(timeIntervalSince1970: $0.doubleValue) }
-                    if let reset, reset <= now { continue }
                     windows.append(AgentQuotaWindow(label: label, used: percent, resets: reset))
                 }
-                if !windows.isEmpty { quota = AgentQuotaUsage(name: "Codex", windows: windows) }
+                if !windows.isEmpty { quota = AgentQuotaUsage(name: "Codex", windows: windows, readAt: modified) }
             }
             if foundState && quota != nil { break }
         }

@@ -120,7 +120,7 @@ final class BridgeScriptTests: XCTestCase {
         let snapshot = agents.appendingPathComponent("antigravity-statusline.json")
         let saved = try Data(contentsOf: snapshot)
         XCTAssertFalse(String(decoding: saved, as: UTF8.self).contains("ignored"))
-        let quota = AntigravityQuota.parse(saved, now: Date())
+        let quota = AntigravityQuota.parse(saved, readAt: Date())
         XCTAssertEqual(quota.first?.name, "Gemini")
         XCTAssertEqual(quota.first?.windows.first?.used ?? 0, 60, accuracy: 0.001)
     }

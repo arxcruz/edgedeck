@@ -4,7 +4,7 @@
 
 The AI Agents widget covers Codex CLI, Codex desktop, and Google Antigravity App, IDE, and CLI. Each active conversation is one Session, including when several conversations share one desktop process. Views of the same conversation are deduplicated only when their identities match confidently.
 
-Each Session shows its project, state, elapsed time, and a tap target. Tapping opens the exact conversation when a supported target exists; otherwise it activates the owning app. A usage summary appears only when trustworthy local data is available.
+Each Session shows its project, state, elapsed time, and a tap target. Tapping opens the exact conversation when a supported target exists; otherwise it activates the owning app. Quotas come only from local data: each tool's Last reading stays visible after the tool stops, reads as unused once its reset time has passed, and is shown dimmed with its age when it is more than an hour old (Stale). Codex's Quota needs no Connect; Disconnecting Codex hides its row. Antigravity's shows while it is connected, and families other than Gemini only once used.
 
 ## State and lifetime
 

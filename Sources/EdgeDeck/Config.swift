@@ -485,6 +485,9 @@ struct AISettings: Codable, Hashable {
     var showCost = false
     /// Together, separated by buttons, or switched by tapping the widget header.
     var quotaPresentation: AIQuotaPresentation = .inline
+    /// Codex's Quota row is hidden: set by Disconnecting Codex, cleared by Connecting it. Codex's
+    /// Quota needs no Connect, so without this its row could never be removed.
+    var hideCodexQuota = false
 
     init() {}
 
@@ -497,6 +500,7 @@ struct AISettings: Codable, Hashable {
         toastOnNeedsYou = try c.decodeIfPresent(Bool.self, forKey: .toastOnNeedsYou) ?? d.toastOnNeedsYou
         showCost = try c.decodeIfPresent(Bool.self, forKey: .showCost) ?? d.showCost
         quotaPresentation = try c.decodeIfPresent(AIQuotaPresentation.self, forKey: .quotaPresentation) ?? d.quotaPresentation
+        hideCodexQuota = try c.decodeIfPresent(Bool.self, forKey: .hideCodexQuota) ?? d.hideCodexQuota
     }
 }
 

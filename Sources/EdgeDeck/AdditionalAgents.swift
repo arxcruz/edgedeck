@@ -20,12 +20,16 @@ enum AdditionalAgentConnection {
 }
 
 enum AdditionalAgentReader {
-    static func antigravityQuota(now: Date = Date()) -> [AgentQuotaUsage] {
+    /// A rollout file untouched for this long belongs to no live Codex Session.
+    private static let rolloutLifetime: TimeInterval = 3600
+
+    /// The Antigravity statusline snapshot's Quotas, read when it was last written. The snapshot is only
+    /// written while Antigravity is connected and running, so it may be days old.
+    static func antigravityQuota() -> [AgentQuotaUsage] {
         let url = AdditionalAgentConnection.statuslineSnapshot
         guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-              now.timeIntervalSince(modified) < quotaSnapshotLifetime,
               let bytes = try? Data(contentsOf: url) else { return [] }
-        return AntigravityQuota.parse(bytes, now: now)
+        return AntigravityQuota.parse(bytes, readAt: modified)
     }
 
     /// Codex writes rollout files even for conversations that began before Connect.
@@ -43,23 +47,55 @@ enum AdditionalAgentReader {
             let files = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             for url in files where url.pathExtension == "jsonl" {
                 guard let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-                      now.timeIntervalSince(modified) < quotaSnapshotLifetime,
-                      let handle = try? FileHandle(forReadingFrom: url) else { continue }
-                defer { try? handle.close() }
-                var head = Data()
-                while head.count < 1_048_576 && !head.contains(0x0A) {
-                    let chunk = handle.readData(ofLength: 16_384)
-                    if chunk.isEmpty { break }
-                    head.append(chunk)
-                }
-                let size = handle.seekToEndOfFile()
-                handle.seek(toFileOffset: size > 262_144 ? size - 262_144 : 0)
-                let tail = handle.readDataToEndOfFile()
-                guard let rollout = CodexRollout.parse(head: head, tail: tail, modified: modified, now: now) else { continue }
+                      now.timeIntervalSince(modified) < rolloutLifetime,
+                      let rollout = rollout(at: url, modified: modified) else { continue }
                 if found[rollout.id].map({ $0.updated < modified }) ?? true { found[rollout.id] = rollout }
             }
         }
         return Array(found.values)
+    }
+
+    /// The newest Codex Quota in any rollout file, for when EdgeDeck has no Last reading yet (first
+    /// launch, or Codex last ran days ago). Walks the dated folders newest first and stops at the first
+    /// file that has one; gives up after `limit` files.
+    static func newestCodexQuota(limit: Int = 200) -> AgentQuotaUsage? {
+        let fm = FileManager.default
+        let base = fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
+        func children(_ url: URL) -> [URL] {
+            ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? []).sorted { $0.lastPathComponent > $1.lastPathComponent }
+        }
+        var checked = 0
+        for year in children(base) {
+            for month in children(year) {
+                for day in children(month) {
+                    let files = children(day).filter { $0.pathExtension == "jsonl" }.compactMap { url in
+                        (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate).map { (url, $0) }
+                    }.sorted { $0.1 > $1.1 }
+                    for (url, modified) in files {
+                        if let quota = rollout(at: url, modified: modified)?.quota { return quota }
+                        checked += 1
+                        if checked >= limit { return nil }
+                    }
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Reads a rollout's first line and its last 256 KB.
+    private static func rollout(at url: URL, modified: Date) -> CodexRollout? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var head = Data()
+        while head.count < 1_048_576 && !head.contains(0x0A) {
+            let chunk = handle.readData(ofLength: 16_384)
+            if chunk.isEmpty { break }
+            head.append(chunk)
+        }
+        let size = handle.seekToEndOfFile()
+        handle.seek(toFileOffset: size > 262_144 ? size - 262_144 : 0)
+        let tail = handle.readDataToEndOfFile()
+        return CodexRollout.parse(head: head, tail: tail, modified: modified)
     }
 
     static func events(_ kind: AdditionalAgentConnection.Kind) -> [AgentEvent] {
