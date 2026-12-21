@@ -5,6 +5,11 @@ What changed in each EdgeDeck release. Downloads are on the
 
 ## Unreleased
 
+- **AI Quotas** grows with its widget, like the Launcher's buttons: on Separate or the back of Tap to
+  flip, a bigger widget gets bigger rows, text and bars (up to 2.5×). A tall widget puts each row's bars
+  under its name so they can use the full width. Reset times are shorter (**↻ 21:30**, **↻ Mon**) so they
+  are no longer cut off.
+
 - **AI Quotas** keeps Codex and Gemini (Antigravity) on screen when they aren't running. Before, every
   quota row vanished an hour after its tool last ran, so in practice only Claude ever showed. Now each
   row keeps its last reading: a window whose reset time has passed reads **0% reset**, and a reading more
