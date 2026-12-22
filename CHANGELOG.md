@@ -5,15 +5,19 @@ What changed in each EdgeDeck release. Downloads are on the
 
 ## Unreleased
 
+- **AI Quotas** shows live numbers for Claude, Codex and Gemini (Antigravity), even when they aren't
+  running or were used on another machine. EdgeDeck asks each tool's own program every 5 minutes while
+  the widget is on screen; before, it only knew what the tool last left on disk, so Codex could read
+  **0% reset** for days. Each tool now has a card with its plan, **% left**, a countdown to the reset and
+  a tick showing whether you're using it faster than it lasts.
+
 - **AI Quotas** grows with its widget, like the Launcher's buttons: on Separate or the back of Tap to
-  flip, a bigger widget gets bigger rows, text and bars (up to 2.5×). A tall widget puts each row's bars
-  under its name so they can use the full width. Reset times are shorter (**↻ 21:30**, **↻ Mon**) so they
-  are no longer cut off.
+  flip, a bigger widget gets bigger cards, text and bars (up to 2.5×).
 
 - **AI Quotas** keeps Codex and Gemini (Antigravity) on screen when they aren't running. Before, every
-  quota row vanished an hour after its tool last ran, so in practice only Claude ever showed. Now each
-  row keeps its last reading: a window whose reset time has passed reads **0% reset**, and a reading more
-  than an hour old is dimmed with its age (**4d ago**). It updates as soon as the tool runs again.
+  quota row vanished an hour after its tool last ran, so in practice only Claude ever showed. If a tool
+  can't be asked (offline, signed out), its last reading stays: a limit whose reset time has passed reads
+  **100% left**, and a reading more than an hour old is dimmed with its age (**4d ago**).
   Disconnecting Codex hides its row; Antigravity's unused "Other" bucket is no longer shown. In the
   Together layout only the rows that fit are shown, so Sessions keep their room.
 

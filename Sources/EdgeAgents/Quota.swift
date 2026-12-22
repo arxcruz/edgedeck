@@ -18,11 +18,17 @@ public struct AgentQuotaUsage: Codable, Equatable, Sendable {
     public let name: String
     public let windows: [AgentQuotaWindow]
     public let readAt: Date
+    /// The plan as the tool names it ("pro", "plus"), when it says.
+    public internal(set) var plan: String?
+    /// Whether the tool was asked (see `QuotaCheck`), rather than read from what it left on disk.
+    public let asked: Bool?
 
-    public init(name: String, windows: [AgentQuotaWindow], readAt: Date) {
+    public init(name: String, windows: [AgentQuotaWindow], readAt: Date, plan: String? = nil, asked: Bool? = nil) {
         self.name = name
         self.windows = windows
         self.readAt = readAt
+        self.plan = plan
+        self.asked = asked
     }
 
     /// How each window reads at `now`.
@@ -41,6 +47,16 @@ public struct ShownQuotaWindow: Equatable, Sendable {
     /// When the reading was taken, if it is Stale; nil while fresh or once reset.
     public let staleSince: Date?
 
+    /// How much of the plan's allowance is left, 0...100.
+    public var left: Double { 100 - used }
+
+    /// How much of the window's time is left, 0...1: with less than this left of the allowance, it is
+    /// being used faster than it lasts. Nil without a reset time.
+    public func timeLeft(now: Date) -> Double? {
+        guard let resets, let length = ["5h": 5 * 3600.0, "Week": 7 * 86_400.0][label] else { return nil }
+        return min(1, max(0, resets.timeIntervalSince(now) / length))
+    }
+
     public init(_ window: AgentQuotaWindow, readAt: Date, now: Date) {
         label = window.label
         if let reset = window.resets, reset <= now {
@@ -57,7 +73,13 @@ public let quotaFreshness: TimeInterval = 3600
 
 /// The newest Last reading of each Agent tool, kept on disk so a row survives the tool stopping and
 /// EdgeDeck relaunching. A reading only replaces an older one; an empty one never replaces anything.
+/// What a tool leaves on disk is dated by its file, which an idle Session can rewrite with old numbers,
+/// so it only replaces an answer the tool gave when asked once that answer is `askedPrecedence` old.
 public final class QuotaReadings {
+    static let askedPrecedence: TimeInterval = 15 * 60
+    /// An answer can be from a copy the tool saved a moment ago; it still beats a disk reading newer by this.
+    static let answerAge: TimeInterval = 2 * 60
+
     private let url: URL
     private var readings: [String: [AgentQuotaUsage]]
 
@@ -73,9 +95,20 @@ public final class QuotaReadings {
     /// Keeps `usages` as `key`'s Last reading when it is newer than the one kept. Returns whether it changed.
     @discardableResult
     public func update(_ key: String, _ usages: [AgentQuotaUsage]) -> Bool {
-        let usages = usages.filter { !$0.windows.isEmpty }
+        var usages = usages.filter { !$0.windows.isEmpty }
         guard let newest = usages.map(\.readAt).max() else { return false }
-        if let kept = readings[key]?.map(\.readAt).max(), kept >= newest { return false }
+        if let kept = readings[key], let keptAt = kept.map(\.readAt).max() {
+            let head: TimeInterval = switch (usages.contains { $0.asked == true }, kept.contains { $0.asked == true }) {
+            case (false, true): Self.askedPrecedence
+            case (true, false): -Self.answerAge
+            default: 0
+            }
+            if newest <= keptAt.addingTimeInterval(head) { return false }
+            // Only an answer names the plan; it stays until another one does.
+            for i in usages.indices where usages[i].plan == nil {
+                usages[i].plan = kept.first { $0.name == usages[i].name }?.plan
+            }
+        }
         readings[key] = usages
         save()
         return true
@@ -114,6 +147,10 @@ public enum AntigravityQuota {
     public static func parse(_ data: Data, readAt: Date) -> [AgentQuotaUsage] {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let buckets = json["quota"] as? [String: Any] else { return [] }
+        return families(buckets, readAt: readAt)
+    }
+
+    static func families(_ buckets: [String: Any], readAt: Date, asked: Bool? = nil) -> [AgentQuotaUsage] {
         let formatter = ISO8601DateFormatter()
         var grouped: [String: [AgentQuotaWindow]] = [:]
         for key in buckets.keys.sorted() {
@@ -140,7 +177,7 @@ public enum AntigravityQuota {
         let order = ["Gemini", "Argon", "Other"]
         return grouped
             .filter { $0.key == "Gemini" || $0.value.contains { $0.used > 0 } }
-            .map { AgentQuotaUsage(name: $0.key, windows: $0.value.sorted { $0.label == "5h" && $1.label != "5h" }, readAt: readAt) }
+            .map { AgentQuotaUsage(name: $0.key, windows: $0.value.sorted { $0.label == "5h" && $1.label != "5h" }, readAt: readAt, asked: asked) }
             .sorted { (order.firstIndex(of: $0.name) ?? 99, $0.name) < (order.firstIndex(of: $1.name) ?? 99, $1.name) }
     }
 }
