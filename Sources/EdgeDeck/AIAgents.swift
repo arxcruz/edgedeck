@@ -4,7 +4,8 @@ import SQLite3
 
 // Live state of local AI coding agents — Claude Code (every profile / CLAUDE_CONFIG_DIR)
 // and OpenCode — read from files they keep on disk, plus what EdgeDeck's own bridges
-// (Connect) write there. Nothing leaves the Mac.
+// (Connect) write there. EdgeDeck sends none of it anywhere. For Quotas it asks each tool's own
+// command-line program, which signs in to its provider itself (see QuotaCheck).
 
 enum AgentState: Equatable {
     case idle
@@ -482,6 +483,9 @@ final class AIModel: ObservableObject {
     private var usageRead = Date.distantPast
     private var cachedOpenCodeUsage: OpenCodeUsage?
     private let queue = DispatchQueue(label: "edgedeck.ai")
+    /// When each tool was last asked for its Quotas, and which are being asked now; by `quotaReadings` key.
+    private var quotaSchedules: [String: QuotaCheckSchedule] = [:]
+    private(set) var quotaChecksRunning = Set<String>()
     /// Each Agent tool's Last reading, kept across launches. Used only on `queue`.
     private let quotaReadings = QuotaReadings(url: AdditionalAgentConnection.root.appendingPathComponent("quota-readings.json"))
     /// The one-time search of older Codex rollouts for a Last reading has run.
@@ -517,6 +521,57 @@ final class AIModel: ObservableObject {
         refreshProfiles()
         schedule()
         watchFiles()
+        Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            guard let self, !self.visibleWidgets.isEmpty else { return }
+            self.checkQuotas()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            // The network takes a moment to come back.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                guard let self else { return }
+                self.quotaSchedules = [:]
+                if !self.visibleWidgets.isEmpty { self.checkQuotas() }
+            }
+        }
+    }
+
+    // MARK: Quota checks
+
+    /// Asks each tool whose Quota row is shown and due for its current numbers, in the background.
+    func checkQuotas(appeared: Bool = false) {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        var checks: [(key: String, check: QuotaCheck)] = quotaProfiles.map { profile in
+            let isDefault = profile.directory == home.appendingPathComponent(".claude").standardizedFileURL
+            return ("claude:\(profile.key)", QuotaCheck(.claude(name: profile.name, configDir: isDefault ? nil : profile.directory), home: home))
+        }
+        if !settings.hideCodexQuota { checks.append(("codex", QuotaCheck(.codex, home: home))) }
+        if additionalStatus[.antigravity] ?? false { checks.append(("antigravity", QuotaCheck(.antigravity, home: home))) }
+
+        // An empty folder of EdgeDeck's own, so no project's settings apply.
+        let directory = AdditionalAgentConnection.root.appendingPathComponent("quota-check", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for (key, check) in checks where !quotaChecksRunning.contains(key) {
+            let reading = quotaRows.filter { $0.id == key || $0.id.hasPrefix(key + ":") }.map(\.usage)
+            guard (quotaSchedules[key] ?? QuotaCheckSchedule()).isDue(Date(), reading: reading, appeared: appeared) else { continue }
+            quotaChecksRunning.insert(key)
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                let usages = check.run(in: directory)
+                self?.queue.async {
+                    self?.quotaReadings.update(key, usages)
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        self.quotaChecksRunning.remove(key)
+                        self.quotaSchedules[key, default: QuotaCheckSchedule()].finished(at: Date(), answered: !usages.isEmpty)
+                        self.poll()
+                    }
+                }
+            }
+        }
+    }
+
+    /// A Claude Profile's Quota row shows while its statusline is connected.
+    private var quotaProfiles: [ClaudeProfile] {
+        profiles.filter { connectionStatus[$0.key]?.statusline ?? false }
     }
 
     // MARK: Needs you
@@ -551,6 +606,7 @@ final class AIModel: ObservableObject {
         let before = visibleWidgets.isEmpty
         if visible { visibleWidgets.insert(id) } else { visibleWidgets.remove(id) }
         if before != visibleWidgets.isEmpty { schedule() }
+        if before && !visibleWidgets.isEmpty { checkQuotas(appeared: true) }
     }
 
     /// Polls quickly while a widget is on screen, slowly otherwise. Changes on disk
@@ -788,8 +844,7 @@ final class AIModel: ObservableObject {
         }
         let profiles = profiles
         let opencodePath = openCodeDatabase
-        // A Claude Profile's Quota row shows while its statusline is connected; Antigravity's while it is.
-        let claudeQuotaProfiles = profiles.filter { connectionStatus[$0.key]?.statusline ?? false }
+        let claudeQuotaProfiles = quotaProfiles
         let showCodexQuota = !settings.hideCodexQuota
         let showAntigravityQuota = additionalStatus[.antigravity] ?? false
         queue.async { [weak self] in
@@ -908,7 +963,9 @@ final class AIModel: ObservableObject {
             guard let data = try? Data(contentsOf: url),
                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let pid = (json["pid"] as? NSNumber)?.int32Value, kill(pid, 0) == 0 || errno == EPERM,
-                  Self.processName(pid).lowercased().contains("claude") || Self.processName(pid).lowercased().contains("node")
+                  Self.processName(pid).lowercased().contains("claude") || Self.processName(pid).lowercased().contains("node"),
+                  // EdgeDeck's own Quota check is no Session.
+                  Self.parentPID(pid) != getpid()
             else { return nil }
             let sessionID = json["sessionId"] as? String ?? url.lastPathComponent
             let cwd = json["cwd"] as? String ?? ""

@@ -138,97 +138,97 @@ struct AIWidget: View {
         .buttonStyle(PressableStyle())
     }
 
-    /// The Quotas alone (Separate, or the back of Tap to flip): rows grow with the space, like the
-    /// Launcher's buttons, up to 2.5× their size. A tall tile puts each row's bars under its name, at
-    /// full width, when that lets them grow more. With too many rows to fit they scroll at normal size.
+    /// The Quotas alone (Separate, or the back of Tap to flip): one card each, in as many columns as lets
+    /// them grow the most, up to 2.5× their size. With too many to fit they scroll at normal size.
     private var fittedUsage: some View {
         GeometryReader { geo in
-            let rows = CGFloat(max(1, ai.quotaRows.count + ((ai.openCodeUsage?.messages ?? 0) > 0 ? 1 : 0)))
-            let (w, h) = (geo.size.width, geo.size.height)
-            // One line: a row is about 30 pt tall (plus 6 apart) and needs 360 pt of width.
-            // Stacked: about 58 pt tall and 270 pt wide. 20 pt of padding around the block.
-            let oneLine = min((h - 4) / (rows * 36 + 14), w / 360)
-            let stackedScale = min((h - 4) / (rows * 60 + 14), w / 270)
-            let stacked = stackedScale > max(1, oneLine)
-            let scale = min(2.5, max(1, stacked ? stackedScale : oneLine))
-            ScrollView { usage(scale: scale, stacked: stacked) }
-                .scrollDisabled(scale > 1)
+            let count = ai.quotaRows.count + (showsOpenCode ? 1 : 0)
+            let (columns, scale) = Self.cardGrid(count: count, in: geo.size)
+            let gap = Self.cardGap
+            let width = (geo.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
+            // Where width is what limits the scale, cards take up to 60% more height.
+            let rows = CGFloat((max(1, count) + columns - 1) / columns)
+            let height = Self.cardSize.height * scale
+            let tall = min(height * 1.6, max(height, (geo.size.height - gap * (rows - 1)) / rows))
+            TimelineView(.periodic(from: .now, by: 30)) { context in
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: gap), count: columns), spacing: gap) {
+                        ForEach(ai.quotaRows) { row in
+                            QuotaCard(row: row, title: title(of: row), now: context.date, scale: scale, height: tall)
+                        }
+                        if showsOpenCode, let usage = ai.openCodeUsage {
+                            OpenCodeUsageCard(usage: usage, showCost: model.config.ai.showCost, scale: scale, height: tall)
+                        }
+                    }
+                    .frame(minHeight: geo.size.height)
+                }
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
     }
 
-    /// Claude, Codex, Antigravity's model families, then OpenCode; at most `maxRows` of them, drawn
-    /// `scale` times their normal size, `stacked` with the bars under the name.
-    private func usage(maxRows: Int = .max, scale: CGFloat = 1, stacked: Bool = false) -> some View {
-        let showOpenCode = (ai.openCodeUsage?.messages ?? 0) > 0
+    private static let cardGap: CGFloat = 8
+    /// A Quota card at normal size.
+    static let cardSize = CGSize(width: 210, height: 112)
+
+    private static func cardGrid(count: Int, in size: CGSize) -> (columns: Int, scale: CGFloat) {
+        let options = (1...max(1, count)).map { columns -> (columns: Int, scale: CGFloat) in
+            let rows = (max(1, count) + columns - 1) / columns
+            let width = (size.width - cardGap * CGFloat(columns - 1)) / CGFloat(columns)
+            let height = (size.height - cardGap * CGFloat(rows - 1)) / CGFloat(rows)
+            return (columns, min(width / cardSize.width, height / cardSize.height))
+        }
+        let best = options.max { $0.scale < $1.scale }!
+        if best.scale >= 1 { return (best.columns, min(2.5, best.scale)) }
+        return (min(max(1, count), max(1, Int((size.width + cardGap) / (cardSize.width + cardGap)))), 1)
+    }
+
+    private var showsOpenCode: Bool { (ai.openCodeUsage?.messages ?? 0) > 0 }
+
+    private func title(of row: QuotaRow) -> String {
+        guard row.tool == .claude else { return row.usage.name }
+        return ai.profiles.count <= 1 ? "Claude" : ai.quotaRows.filter { $0.tool == .claude }.count <= 1 ? "Claude" : "Claude · \(row.usage.name)"
+    }
+
+    /// Together: a line each for Claude, Codex, Antigravity's model families, then OpenCode; at most
+    /// `maxRows` of them.
+    private func usage(maxRows: Int) -> some View {
         let quotaRows = Array(ai.quotaRows.prefix(maxRows))
-        let claudeRows = ai.quotaRows.filter { $0.tool == .claude }.count
-        return TimelineView(.periodic(from: .now, by: 60)) { context in
-            VStack(spacing: (stacked ? 10 : 6) * scale) {
+        return TimelineView(.periodic(from: .now, by: 30)) { context in
+            VStack(spacing: 6) {
                 ForEach(quotaRows) { row in
-                    quotaRow(row, title: row.tool == .claude && claudeRows <= 1 && ai.profiles.count <= 1 ? "Claude" : row.usage.name,
-                             now: context.date, scale: scale, stacked: stacked)
+                    HStack(spacing: 10) {
+                        QuotaIcon(tool: row.tool, size: 22)
+                        rowName(row.tool == .claude && title(of: row) != "Claude" ? row.usage.name : title(of: row))
+                        ForEach(row.usage.shown(now: context.date), id: \.label) { window in
+                            QuotaMeter(window: window, tool: row.tool, now: context.date, compact: true)
+                        }
+                    }
                 }
-                if showOpenCode && quotaRows.count < maxRows, let oc = ai.openCodeUsage {
-                    let today = Text("Today  \(Self.tokens(oc.tokens)) tokens · \(oc.messages) replies" + (model.config.ai.showCost ? String(format: " · $%.2f", oc.cost) : ""))
-                        .font(.system(size: 13 * scale, weight: .medium, design: .rounded))
-                        .foregroundStyle(Theme.secondaryText)
-                        .lineLimit(1)
-                    rowLayout(stacked: stacked, scale: scale) {
-                        rowName(OpenCodeIcon(size: 22 * scale), "OpenCode", scale: scale, fixedWidth: !stacked)
-                    } detail: {
-                        today
+                if showsOpenCode && quotaRows.count < maxRows, let oc = ai.openCodeUsage {
+                    HStack(spacing: 10) {
+                        OpenCodeIcon(size: 22)
+                        rowName("OpenCode")
+                        Text("Today  \(Self.tokens(oc.tokens)) tokens · \(oc.messages) replies" + (model.config.ai.showCost ? String(format: " · $%.2f", oc.cost) : ""))
+                            .font(.system(size: 13, weight: .medium, design: .rounded))
+                            .foregroundStyle(Theme.secondaryText)
+                            .lineLimit(1)
                         Spacer(minLength: 0)
                     }
                 }
             }
             .foregroundStyle(.white)
-            .padding(10 * scale)
+            .padding(10)
             .background(Theme.tileRaised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
     }
 
-    private func quotaRow(_ row: QuotaRow, title: String, now: Date, scale: CGFloat, stacked: Bool) -> some View {
-        rowLayout(stacked: stacked, scale: scale) {
-            Group {
-                switch row.tool {
-                case .claude: rowName(AppIcon(image: AppLocator.icon(for: "com.anthropic.claudefordesktop"), size: 22 * scale), title, scale: scale, fixedWidth: !stacked)
-                case .codex: rowName(VendorGlyph(codex: true, size: 22 * scale), title, scale: scale, fixedWidth: !stacked)
-                case .antigravity: rowName(VendorGlyph(codex: false, size: 22 * scale), title, scale: scale, fixedWidth: !stacked)
-                }
-            }
-        } detail: {
-            ForEach(row.usage.shown(now: now), id: \.label) { window in
-                LimitBar(window: window, now: now, scale: scale)
-            }
-        }
-    }
-
-    /// The icon and name of a row.
-    private func rowName(_ icon: some View, _ title: String, scale: CGFloat, fixedWidth: Bool) -> some View {
-        HStack(spacing: 10 * scale) {
-            icon
-            Text(title)
-                .font(.system(size: 14 * scale, weight: .bold, design: .rounded))
-                .lineLimit(1)
-                .frame(width: fixedWidth ? 74 * scale : nil, alignment: .leading)
-            if !fixedWidth { Spacer(minLength: 0) }
-        }
-    }
-
-    /// A row's name beside its details, or above them.
-    @ViewBuilder
-    private func rowLayout(stacked: Bool, scale: CGFloat, @ViewBuilder name: () -> some View, @ViewBuilder detail: () -> some View) -> some View {
-        if stacked {
-            VStack(alignment: .leading, spacing: 4 * scale) {
-                name()
-                HStack(spacing: 10 * scale) { detail() }
-            }
-        } else {
-            HStack(spacing: 10 * scale) {
-                name()
-                detail()
-            }
-        }
+    private func rowName(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 14, weight: .bold, design: .rounded))
+            .lineLimit(1)
+            .frame(width: 74, alignment: .leading)
     }
 
     @ViewBuilder
@@ -263,54 +263,197 @@ struct AIWidget: View {
     }
 }
 
-/// Icon and title close together, for a small trailing detail.
-private struct CompactLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 2) { configuration.icon; configuration.title }
+private struct QuotaIcon: View {
+    let tool: QuotaRow.Tool
+    let size: CGFloat
+
+    var body: some View {
+        switch tool {
+        case .claude: AppIcon(image: AppLocator.icon(for: "com.anthropic.claudefordesktop"), size: size)
+        case .codex: VendorGlyph(codex: true, size: size)
+        case .antigravity: VendorGlyph(codex: false, size: size)
+        }
     }
 }
 
-/// One Quota window: used percentage and when it resets. A window whose reset has passed says
-/// "reset"; a Stale one is dimmed and says how old it is.
-private struct LimitBar: View {
-    let window: ShownQuotaWindow
-    let now: Date
-    var scale: CGFloat = 1
+private extension QuotaRow.Tool {
+    var color: Color {
+        switch self {
+        case .claude: Color(hex: "#D97757")
+        case .codex: Color(hex: "#7C8CFF")
+        case .antigravity: Color(hex: "#2FB8A6")
+        }
+    }
+}
+
+/// The surface of a card on the Quotas view: a title line, then its content.
+private struct UsageCard<Icon: View, Content: View>: View {
+    let title: String
+    let badge: String?
+    let color: Color
+    let scale: CGFloat
+    let height: CGFloat
+    @ViewBuilder let icon: Icon
+    @ViewBuilder let content: Content
 
     var body: some View {
-        let value = window.used / 100
-        let color = Theme.load(value)
         VStack(alignment: .leading, spacing: 3 * scale) {
-            HStack(spacing: 4 * scale) {
-                Text(window.label).foregroundStyle(Theme.secondaryText).fixedSize()
-                Text("\(Int(window.used.rounded()))%").foregroundStyle(.white).fixedSize()
-                Spacer(minLength: 0)
-                Group {
-                    if window.isReset {
-                        Text("reset")
-                    } else if let since = window.staleSince {
-                        Text(Self.age(now.timeIntervalSince(since)))
-                    } else if let resets = window.resets {
-                        // "↻ 21:30" today, else "↻ Mon" (no window is longer than a week): short enough not to be cut off.
-                        Label(Calendar.current.isDateInToday(resets) ? resets.formatted(date: .omitted, time: .shortened)
-                                : resets.formatted(.dateTime.weekday(.abbreviated)), systemImage: "arrow.clockwise")
-                            .labelStyle(CompactLabel())
-                    }
+            HStack(spacing: 6 * scale) {
+                icon
+                Text(title)
+                    .font(.system(size: 13 * scale, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Spacer(minLength: 4 * scale)
+                if let badge {
+                    Text(badge)
+                        .font(.system(size: 10 * scale, weight: .bold, design: .rounded))
+                        .foregroundStyle(color)
+                        .padding(.horizontal, 6 * scale).padding(.vertical, 2 * scale)
+                        .background(color.opacity(0.18), in: Capsule())
+                        .fixedSize()
                 }
+            }
+            .frame(height: 18 * scale)
+            content
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 11 * scale)
+        .padding(.vertical, 8 * scale)
+        .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .top)
+        .background(Theme.tileRaised, in: RoundedRectangle(cornerRadius: 14 * scale, style: .continuous))
+    }
+}
+
+/// One Agent tool's Quota: what is left of its session (5-hour) and weekly windows.
+private struct QuotaCard: View {
+    let row: QuotaRow
+    let title: String
+    let now: Date
+    let scale: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        UsageCard(title: title, badge: row.usage.plan.map { $0.replacingOccurrences(of: "_", with: " ").capitalized },
+                  color: row.tool.color, scale: scale, height: height) {
+            QuotaIcon(tool: row.tool, size: 18 * scale)
+        } content: {
+            ForEach(row.usage.shown(now: now), id: \.label) { window in
+                Spacer(minLength: 0)
+                QuotaMeter(window: window, tool: row.tool, now: now, scale: scale)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+private struct OpenCodeUsageCard: View {
+    let usage: OpenCodeUsage
+    let showCost: Bool
+    let scale: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        UsageCard(title: "OpenCode", badge: nil, color: .white, scale: scale, height: height) {
+            OpenCodeIcon(size: 18 * scale)
+        } content: {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Today").foregroundStyle(Theme.secondaryText)
+                Spacer(minLength: 0)
+                Text(showCost ? String(format: "$%.2f", usage.cost) : AIWidget.tokens(usage.tokens))
+                    .font(.system(size: 15 * scale, weight: .bold, design: .rounded))
+            }
+            Text((showCost ? AIWidget.tokens(usage.tokens) + " tokens · " : "tokens · ") + "\(usage.messages) replies")
                 .foregroundStyle(Theme.secondaryText)
-                .lineLimit(1)
+        }
+        .font(.system(size: 12 * scale, weight: .semibold, design: .rounded))
+        .monospacedDigit()
+        .lineLimit(1)
+    }
+}
+
+/// One Quota window: what is left, when it resets, and a bar of what is left with a tick where even use
+/// would be. A bar shorter than its tick is being used faster than it lasts. A window whose reset has
+/// passed says "reset"; a Stale one is dimmed and says how old it is. `compact` is for a line of several.
+private struct QuotaMeter: View {
+    let window: ShownQuotaWindow
+    let tool: QuotaRow.Tool
+    let now: Date
+    var scale: CGFloat = 1
+    var compact = false
+
+    private var color: Color {
+        window.left <= 5 ? Color(hex: "#FF453A") : window.left <= 20 ? Color(hex: "#FF9F0A") : tool.color
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2 * scale) {
+            HStack(alignment: .firstTextBaseline, spacing: 5 * scale) {
+                Text(compact || window.label != "5h" ? window.label : "Session").fixedSize()
+                    .foregroundStyle(compact ? Theme.secondaryText : .white)
+                if compact {
+                    percent
+                    Spacer(minLength: 0)
+                    detail
+                } else {
+                    detail
+                    Spacer(minLength: 0)
+                    percent
+                }
             }
             .font(.system(size: 12 * scale, weight: .semibold, design: .rounded))
             .monospacedDigit()
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
-                    Capsule().fill(Color.white.opacity(0.1))
-                    Capsule().fill(color).frame(width: max(6 * scale, geo.size.width * min(value, 1)))
+                    Capsule().fill(Color.white.opacity(0.13)).frame(height: barHeight)
+                    Capsule().fill(color)
+                        .frame(width: window.left <= 0 ? 0 : max(barHeight, geo.size.width * window.left / 100), height: barHeight)
+                    if let pace = window.timeLeft(now: now), pace > 0.02, pace < 0.98 {
+                        Capsule().fill(.white)
+                            .frame(width: 2 * scale, height: geo.size.height)
+                            .offset(x: geo.size.width * pace - scale)
+                    }
                 }
+                .frame(maxHeight: .infinity)
             }
-            .frame(height: 6 * scale)
+            .frame(height: barHeight + 4 * scale)
         }
         .opacity(window.staleSince == nil ? 1 : 0.5)
+    }
+
+    private var barHeight: CGFloat { (compact ? 6 : 7) * scale }
+
+    private var percent: some View {
+        Text("\(Int(window.left.rounded()))% left")
+            .font(.system(size: (compact ? 12 : 14) * scale, weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .fixedSize()
+    }
+
+    private var detail: some View {
+        Group {
+            if window.isReset {
+                Text("reset")
+            } else if let since = window.staleSince {
+                Text(Self.age(now.timeIntervalSince(since)))
+            } else if let resets = window.resets {
+                HStack(spacing: 2 * scale) {
+                    if !compact { Image(systemName: "arrow.clockwise").font(.system(size: 9 * scale, weight: .bold)) }
+                    Text(Self.countdown(resets.timeIntervalSince(now), short: compact))
+                }
+            }
+        }
+        .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
+        .foregroundStyle(Theme.secondaryText)
+        .lineLimit(1)
+    }
+
+    /// "12m", "1h 32m", "5d 12h"; only the first part when `short`.
+    static func countdown(_ seconds: TimeInterval, short: Bool) -> String {
+        let minutes = max(1, Int(seconds / 60))
+        let (first, second) = minutes < 60 ? ("\(minutes)m", "")
+            : minutes < 1440 ? ("\(minutes / 60)h", minutes % 60 == 0 ? "" : " \(minutes % 60)m")
+            : ("\(minutes / 1440)d", minutes / 60 % 24 == 0 ? "" : " \(minutes / 60 % 24)h")
+        return short ? first : first + second
     }
 
     /// "3h ago", "4d ago".

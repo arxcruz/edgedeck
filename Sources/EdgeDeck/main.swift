@@ -684,13 +684,17 @@ if ProcessInfo.processInfo.environment["EDGEDECK_AI_DUMP"] == "1" {
     let ai = AIModel()
     ai.settings.opencodeDatabase = ProcessInfo.processInfo.environment["EDGEDECK_OPENCODE_DB"]
     ai.start()
+    ai.checkQuotas()
+    let deadline = Date().addingTimeInterval(25)
     RunLoop.main.run(until: Date().addingTimeInterval(4))
+    while !ai.quotaChecksRunning.isEmpty && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.2)) }
+    RunLoop.main.run(until: Date().addingTimeInterval(1))
     print("opencode plugin: \(ai.openCodeStatus.map { "\($0)" } ?? "OpenCode not installed")")
     for row in ai.quotaRows {
         let windows = row.usage.shown(now: Date()).map { w in
-            "\(w.label)=\(Int(w.used.rounded()))" + (w.isReset ? "(reset)" : w.staleSince != nil ? "(stale)" : "")
+            "\(w.label)=\(Int(w.left.rounded())) left" + (w.isReset ? "(reset)" : w.staleSince != nil ? "(stale)" : "")
         }
-        print("\(row.id) quota: " + windows.joined(separator: " "))
+        print("\(row.id) quota: " + windows.joined(separator: " ") + " | \(row.usage.asked == true ? "asked" : "from disk") \(Int(Date().timeIntervalSince(row.usage.readAt)))s ago | plan \(row.usage.plan ?? "-")")
     }
     for s in ai.sessions {
         print([s.tool.rawValue, s.profile ?? "-", s.project, s.title ?? "-", s.agent ?? "-", s.state.label,

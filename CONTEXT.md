@@ -291,11 +291,14 @@ Installing EdgeDeck's bridge into one Profile so it reports events (and, for Cla
 _Avoid_: Setup, install, link
 
 **Quota**:
-How much of a usage window (5 hours or a week) an Agent tool's plan has used, as the tool itself reports it. Quotas come only from data on this Mac, never from asking the provider; Antigravity's Quotas are per model family (Gemini, Argon, Other).
+How much of a usage window (5 hours or a week) of an Agent tool's plan is left, as the tool itself reports it. EdgeDeck reads what the tool leaves on this Mac and asks the tool's own command-line program (a **Quota check**); it never contacts the provider or handles a sign-in itself. Antigravity's Quotas are per model family (Gemini, Argon, Other).
 _Avoid_: Rate limit, usage, credits
 
+**Quota check**:
+EdgeDeck running an Agent tool's own program for a moment to ask for its current Quotas, every few minutes while AI Agents is on screen. The program signs in and asks its provider; no prompt is sent and nothing is used up.
+_Avoid_: Poll, sync, fetch
 **Last reading**:
-The most recent Quota an Agent tool reported, kept after the tool stops so its row never disappears. It is refreshed when the tool runs again. Once a window's reset time has passed, that window reads as unused.
+The most recent Quota an Agent tool reported, kept after the tool stops so its row never disappears. It is refreshed by each Quota check and when the tool runs. Once a window's reset time has passed, that window reads as unused.
 _Avoid_: Cache, snapshot
 
 **Stale**:

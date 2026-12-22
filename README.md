@@ -65,8 +65,10 @@ Things that trip people up:
 EdgeDeck was vibe coded, and it's tailored to my own setup and needs. You're welcome
 to use it, fork it, change it or take whatever you want from it; I don't mind.
 
-The idea is to keep everything local, with no accounts or services. The only
-exceptions are Weather, which uses the public [Open-Meteo](https://open-meteo.com) API
+The idea is to keep everything local, with no accounts or services of its own. The
+exceptions are AI Quotas, which asks the `claude`, `codex` and `agy` programs already on
+your Mac how much of your plan is left (they contact their own provider with your existing
+sign-in, which EdgeDeck never sees), Weather, which uses the public [Open-Meteo](https://open-meteo.com) API
 for forecasts and city search, and [Remote view](#another-macs-dashboard-remote-view),
 which connects your own Macs to each other over the local network. Everything else
 stays on the Mac.
@@ -577,12 +579,17 @@ owning process or desktop app closes. Tapping a row selects
 the matching terminal when found, or activates the desktop app. Connect preserves
 other hooks in `~/.codex/hooks.json` and `~/.gemini/config/hooks.json` and backs up
 either file before changing it; Disconnect removes only EdgeDeck's hooks.
-Codex's recent local rollout records can also supply five-hour and weekly plan
-usage. For Antigravity CLI, Connect wraps the existing statusline command and
-records only its quota fields, preserving its output; available quota buckets
-are grouped by model with five-hour and weekly bars. Usage disappears when its
-local snapshot is stale or its reset window has passed. The Antigravity App and
-IDE do not currently feed this quota row.
+For Antigravity CLI, Connect also wraps the existing statusline command and records only
+its quota fields, preserving its output; quotas are grouped by model family.
+
+**AI Quotas** shows what is left of each plan's session (5-hour) and weekly limits, whether
+or not the tool is running. While the widget is on screen EdgeDeck asks each tool's own
+program every 5 minutes, and right after a limit resets: `claude`, `codex` and `agy`, found in
+`~/.local/bin`, Homebrew, npm's global folder or the ChatGPT app. No prompt is sent and no
+quota is used. The white tick on a bar marks even use: a bar shorter than its tick is being
+used faster than it lasts. Bars turn orange at 20% left and red at 5%. Without an answer
+(offline, signed out) the last reading stays, dimmed with its age once it is an hour old.
+Claude and Antigravity show while connected; Codex shows unless disconnected.
 
 `ai` shows your local AI coding agents live: every running **Claude Code** session
 (in all profiles — `~/.claude` and any `~/.claude-*`, e.g. `.claude-work` /
@@ -595,14 +602,10 @@ terminal forward. On top: each Claude profile's **5-hour and weekly plan limits*
 and OpenCode's tokens/replies today. **Show cost** (in the widget's editor, off by
 default) adds each session's cost so far to its row — for Claude Code an estimate at
 API prices (≈, connected profiles only), for OpenCode what it records — and today's
-cost to OpenCode's row. Everything is read from files on this Mac.
+cost to OpenCode's row. Everything but the plan limits is read from files on this Mac.
 The editor's **Quota layout** offers **Together** (sessions and quotas in one
 view), **Separate** (Sessions/Quotas buttons), and **Tap to flip** (tap the card
 to turn between the two faces with the same animation as CPU and Temperature).
-Claude usage bars appear only while the local statusline snapshot is recent and
-its reset window has not passed; an old snapshot is hidden until Claude reports
-fresh usage.
-
 Out of the box you get busy/idle (Claude Code's own session files) and OpenCode's
 state from its local database. For plan usage and tool-level detail, tap
 **Connect** on the widget (or tap the widget in edit mode) and **Connect** each
