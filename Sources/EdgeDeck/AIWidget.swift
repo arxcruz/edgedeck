@@ -138,50 +138,46 @@ struct AIWidget: View {
         .buttonStyle(PressableStyle())
     }
 
-    /// The Quotas alone (Separate, or the back of Tap to flip): one card each, in as many columns as lets
-    /// them grow the most, up to 2.5× their size. With too many to fit they scroll at normal size.
+    /// The Quotas alone (Separate, or the back of Tap to flip): one card each, as big as fits, up to 2.5×
+    /// their size. With too many to fit they page like Sessions do.
     private var fittedUsage: some View {
         GeometryReader { geo in
-            let count = ai.quotaRows.count + (showsOpenCode ? 1 : 0)
-            let (columns, scale) = Self.cardGrid(count: count, in: geo.size)
-            let gap = Self.cardGap
-            let width = (geo.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns)
-            // Where width is what limits the scale, cards take up to 60% more height.
-            let rows = CGFloat((max(1, count) + columns - 1) / columns)
-            let height = Self.cardSize.height * scale
-            let tall = min(height * 1.6, max(height, (geo.size.height - gap * (rows - 1)) / rows))
-            TimelineView(.periodic(from: .now, by: 30)) { context in
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: gap), count: columns), spacing: gap) {
-                        ForEach(ai.quotaRows) { row in
-                            QuotaCard(row: row, title: title(of: row), now: context.date, scale: scale, height: tall)
-                        }
-                        if showsOpenCode, let usage = ai.openCodeUsage {
-                            OpenCodeUsageCard(usage: usage, showCost: model.config.ai.showCost, scale: scale, height: tall)
-                        }
-                    }
-                    .frame(minHeight: geo.size.height)
-                }
-                .scrollIndicators(.never)
-                .scrollBounceBehavior(.basedOnSize)
+            let cards = ai.quotaRows.map(UsageItem.quota) + (showsOpenCode ? ai.openCodeUsage.map { [.openCode($0)] } ?? [] : [])
+            let grid = QuotaCardGrid(count: cards.count, in: geo.size)
+            if grid.isPaged {
+                Pager(items: cards, perPage: grid.perPage) { usageCards($0, grid) }
+            } else {
+                usageCards(cards, grid).frame(maxHeight: .infinity)
             }
         }
     }
 
-    private static let cardGap: CGFloat = 8
-    /// A Quota card at normal size.
-    static let cardSize = CGSize(width: 210, height: 112)
+    private enum UsageItem: Identifiable {
+        case quota(QuotaRow)
+        case openCode(OpenCodeUsage)
 
-    private static func cardGrid(count: Int, in size: CGSize) -> (columns: Int, scale: CGFloat) {
-        let options = (1...max(1, count)).map { columns -> (columns: Int, scale: CGFloat) in
-            let rows = (max(1, count) + columns - 1) / columns
-            let width = (size.width - cardGap * CGFloat(columns - 1)) / CGFloat(columns)
-            let height = (size.height - cardGap * CGFloat(rows - 1)) / CGFloat(rows)
-            return (columns, min(width / cardSize.width, height / cardSize.height))
+        var id: String {
+            switch self {
+            case .quota(let row): row.id
+            case .openCode: "opencode"
+            }
         }
-        let best = options.max { $0.scale < $1.scale }!
-        if best.scale >= 1 { return (best.columns, min(2.5, best.scale)) }
-        return (min(max(1, count), max(1, Int((size.width + cardGap) / (cardSize.width + cardGap)))), 1)
+    }
+
+    private func usageCards(_ cards: [UsageItem], _ grid: QuotaCardGrid) -> some View {
+        TimelineView(.periodic(from: .now, by: 30)) { context in
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(grid.cardSize.width), spacing: QuotaCardGrid.gap), count: grid.columns),
+                      spacing: QuotaCardGrid.gap) {
+                ForEach(cards) { card in
+                    switch card {
+                    case .quota(let row):
+                        QuotaCard(row: row, title: title(of: row), now: context.date, scale: grid.scale, height: grid.cardSize.height)
+                    case .openCode(let usage):
+                        OpenCodeUsageCard(usage: usage, showCost: model.config.ai.showCost, scale: grid.scale, height: grid.cardSize.height)
+                    }
+                }
+            }
+        }
     }
 
     private var showsOpenCode: Bool { (ai.openCodeUsage?.messages ?? 0) > 0 }

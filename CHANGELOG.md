@@ -9,7 +9,8 @@ What changed in each EdgeDeck release. Downloads are on the
   running or were used on another machine. EdgeDeck asks each tool's own program every 5 minutes while
   the widget is on screen; before, it only knew what the tool last left on disk, so Codex could read
   **0% reset** for days. Each tool now has a card with its plan, **% left**, a countdown to the reset and
-  a tick showing whether you're using it faster than it lasts.
+  a tick showing whether you're using it faster than it lasts. When the widget is too
+  small for every card, swipe up or down (or use the arrows) for the rest.
 
 - **AI Quotas** grows with its widget, like the Launcher's buttons: on Separate or the back of Tap to
   flip, a bigger widget gets bigger cards, text and bars (up to 2.5×).
